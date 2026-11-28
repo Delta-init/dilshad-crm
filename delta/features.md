@@ -954,3 +954,10 @@ back) and the added email.
   close, whoever edits students for any.
 - The lead's Payments card, once the close is in finance, shows finance's invoice total, paid and balance — not the
   course's catalogue price.
+
+## WhatsApp campaigns (2026-11-29)
+
+- **Campaigns** (side menu, Super Admin only): make a campaign — whose WhatsApp, which team, the AED and INR messages
+  (words and a poster, `{name}` for the first name), the most a day, only people who already chat with the sender —
+  see who it would go to and who is left out and why, send a test to one number, Start, Pause, Carry on, and the list
+  of who got it, who is waiting and who was skipped.

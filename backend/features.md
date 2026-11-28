@@ -965,3 +965,17 @@ the enrolment's own currency (rupees for Bangalore), to the organization it was 
 whose course isn't their enrolment's.
 
 **Tests**: `scripts/course-change-check.sh` — 89 checks (scratch mongod, stand-in finance).
+
+## WhatsApp campaigns (2026-11-29)
+
+One person's linked WhatsApp sends one offer to one team's open leads (not closed, lost, repeat or wrong number), one
+message per number: Gulf numbers (+971/966/974/965/968/973) the AED message, Indian (+91) the INR one, any other
+country none. Two messages, a wait of 110–140 s, the next two; a limit a day (default 80, max 300), only inside the
+CRM's working hours and while the sender is linked. Left out: students, anybody who answered "stop" (kept in
+`whatsapp_opt_outs` for every later campaign), and — unless switched off — anybody with no chat with the sender yet.
+Nothing goes before a Super Admin presses Start; a started campaign cannot be changed, only paused.
+
+**Routes** (Super Admin only, `/api/v1/whatsapp/campaigns`): `GET /`, `GET /options`, `POST /`, `GET|PUT /:id`,
+`GET /:id/preview`, `POST /:id/test { phone }`, `POST /:id/start`, `POST /:id/pause`, `GET /:id/sends?status=&page=`.
+
+**Models**: `WhatsAppCampaign`, `WhatsAppCampaignSend` (unique campaign+number), `WhatsAppOptOut`.

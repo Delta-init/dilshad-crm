@@ -32,6 +32,7 @@ import commissionRoutes from "./commissionRoutes.js";
 import leaderboardRoutes from "./leaderboardRoutes.js";
 import publicRoutes from "./publicRoutes.js";
 import whatsappRoutes from "./whatsappRoutes.js";
+import whatsappCampaignRoutes from "./whatsappCampaignRoutes.js";
 
 const router = Router();
 
@@ -81,6 +82,8 @@ router.use("/wallet", walletRoutes);
 // Gift rewards: this month's target, the gift shelf and the gift chosen (2026-11-04).
 router.use("/rewards", rewardsRoutes);
 // WhatsApp (2026-10-27): each person's own linked WhatsApp, its chats and the lead page's card. Its media links are signed, not authenticated.
+// WhatsApp campaigns (2026-11-29): one person's WhatsApp, one offer, one team's open leads, slowly. Super Admin only. Before /whatsapp, whose /:id routes would take it.
+router.use("/whatsapp/campaigns", whatsappCampaignRoutes);
 router.use("/whatsapp", whatsappRoutes);
 
 // Health check

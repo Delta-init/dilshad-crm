@@ -1554,3 +1554,8 @@ Removed: `useUpdateCallNotConnected`, `useUpdateCallCount` (the counts come from
   (key `["students", id, "course-change"]`, 15 s stale, no retry); `useRequestCourseChange(studentId)` →
   `POST /students/:id/course-change { courseId, fee, reason, key }` (one UUID per dialog), invalidates `["students"]`.
 - `Student` type (`types/student.ts`): `financeInvoiceNumber`, `courseChanges` (`CourseChange`).
+
+### WhatsApp campaigns (2026-11-29)
+- `hooks/useWhatsAppCampaigns.ts` (new, key `["whatsapp-campaigns", …]`) — `useCampaigns` (every 20 s while one is
+  sending), `useCampaignOptions`, `useCampaignPreview(id)`, `useCampaignSends(id, status, page)`, `useSaveCampaign`,
+  `useCampaignAction` (start/pause), `useCampaignTest`. Posters upload through `useUploadFollowupFile`.
