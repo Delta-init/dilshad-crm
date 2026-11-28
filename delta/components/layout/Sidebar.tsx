@@ -34,7 +34,7 @@ import {
   Wallet,
   WalletCards,
   HandCoins,
-  Repeat2, MessageCircle, Send,
+  Repeat2, MessageCircle, Megaphone, Send,
   Gem, ExternalLink,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -73,6 +73,8 @@ export const navItems: { href: string; label: string; icon: React.ElementType; p
   /* Calls marked for training, to listen and learn (2026-11-03); open to every role until unticked. */
   { href: "/training-calls", label: "Training calls", icon: Headphones, permModule: "trainingCalls" },
   { href: "/whatsapp",  label: "WhatsApp",           icon: MessageCircle,   permModule: "whatsapp"  },
+  /* WhatsApp campaigns (2026-11-29): one offer from one person's WhatsApp to a team's open leads, slowly — a Super Admin only (hidden below). */
+  { href: "/campaigns", label: "Campaigns",          icon: Megaphone,       permModule: null        },
   { href: "/reminders", label: "Reminders",          icon: Bell,            permModule: "reminders" },
   /* The Super Admin's, unless a role is given the Inactive Leads box. */
   { href: "/inactive-leads", label: "Inactive Leads", icon: TimerOff,       permModule: "inactive-leads" },
@@ -207,6 +209,7 @@ function NavLinks({ collapsed = false, onNavigate }: NavLinksProps) {
         // Repeat leads: only for whoever verifies them (the count is null for everyone else).
         if (href === "/repeat-leads" && repeatsWaiting === null) return null;
         if (href === "/moved-leads" && !mayMove) return null;
+        if (href === "/campaigns" && !(user?.role?.isSystemRole && user.role.roleName === "Super Admin")) return null;
         const isActive = pathname === href || pathname.startsWith(href + "/");
         const allowed = permModule === null ? true : hasPermission(permModule ?? href.split("/")[1], "view");
         const badgeCount = href === "/leads" ? newLeadsCount : href === "/reminders" ? reminderCount : href === "/balance-payments" ? balanceDue : href === "/repeat-leads" ? (repeatsWaiting ?? 0) : href === "/whatsapp" ? waUnread : 0;

@@ -1308,3 +1308,7 @@ A new close starts "Bonus given?" at yes with the course's bonus, marked "From t
 - `app/(dashboard)/students/[studentId]/page.tsx` — Change course (once it has an invoice) and the banner.
 - `EditStudentModal` (course and fee locked once it has an invoice), `CreateStudentModal` (re-close: fee locked once in
   finance), `PaymentPanel` (in finance: the fee, paid and left are finance's invoice's).
+
+### WhatsApp campaigns (2026-11-29)
+- `app/(dashboard)/campaigns/page.tsx` (new) — `/campaigns`; the cards, the form, the sends table. `Sidebar` entry
+  "Campaigns", shown to a Super Admin only.

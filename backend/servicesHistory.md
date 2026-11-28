@@ -915,3 +915,10 @@ on the lead is marked done. `getUserLeadStats` also returns `meeting_done`.
 - `StudentService.updateStudent` (changed) — course or fee of an enrolment finance has and hasn't sent back → 409
   (`heldByFinance`, new, private). `LeadService.updateLead` (changed) — another course on an enrolled lead → 409.
 - `scripts/financeMismatch.ts` (new, read only) — `financeMismatches()`, `printMismatches()`.
+
+### WhatsApp campaigns (2026-11-29) — `services/whatsapp/campaigns.ts` (new)
+- `currencyOf(intl)`, `isStop(text)`, `audience(campaign)` (who and who is left out, nothing saved), `createCampaign`,
+  `updateCampaign` (draft only), `startCampaign` (makes the list), `pauseCampaign`, `sendTest(id, phone)`, `describe`,
+  `listCampaigns`, `campaignOptions`, `runCampaigns(now, send?, pause?)` (one turn; `send` is a stand-in in checks),
+  `startWhatsAppCampaigns()` (every 20 s from `index.ts`, with the WhatsApp links). Sent without `auto`, so a campaign
+  message does not count in the automatic follow-up chain.
