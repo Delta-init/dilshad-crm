@@ -987,3 +987,10 @@ why nothing is going (outside working hours, the sender not linked, the day's li
 
 **Days** (2026-11-29, later): a campaign sends every day of the week, between the working day's start and end times —
 the CRM's working *days* no longer hold it back.
+
+**Send now** (2026-11-29, later): `POST /:id/sends/:sendId/send` — one waiting or not-sent person of a sending or
+paused campaign, by hand: outside the pace, hours and daily limit, 5 s between two, never twice or to a skipped one.
+
+**The list's filters** (2026-11-29, later): `GET /:id/sends?status=&q=&code=&from=&to=&page=&limit=` — search (name or
+number), country code, the Dubai days the person first wrote to the sender between (`firstMessageAt`, kept on each row
+at Start; older rows filled the first time the list is opened), 25/50/100/200 a page.

@@ -35,7 +35,9 @@ export interface CampaignPreview {
   left: { notOpen: number; noNumber: number; otherCountry: number; noMessageForCurrency: number; optedOut: number; neverChatted: number; sameNumber: number };
   sample: { name: string; chat: string; currency: CampaignCurrency }[];
 }
-export interface CampaignSend { id: string; lead: string; name: string; chat: string; currency: CampaignCurrency; status: "waiting" | "sending" | "sent" | "failed" | "skipped"; reason: string; sentAt: string | null }
+export interface CampaignSend { id: string; lead: string; name: string; chat: string; currency: CampaignCurrency; status: "waiting" | "sending" | "sent" | "failed" | "skipped"; reason: string; sentAt: string | null; firstMessageAt?: string | null }
+/** What narrows a campaign's list: a search, a country code, and the days (Dubai) the person first wrote between. */
+export interface CampaignSendFilters { status: string; q: string; code: string; from: string; to: string; page: number; limit: number }
 
 const data = <T,>(r: { data: { data: T } }) => r.data.data;
 const KEY = ["whatsapp-campaigns"];
@@ -64,13 +66,14 @@ export function useCampaignPreview(id: string | null) {
   return useQuery({ queryKey: [...KEY, "preview", id], queryFn: async () => data<CampaignPreview>(await api.get(`/whatsapp/campaigns/${id}/preview`)), enabled: !!id, retry: false });
 }
 
-export function useCampaignSends(id: string | null, status: string, page: number) {
+export function useCampaignSends(id: string | null, f: CampaignSendFilters) {
   return useQuery({
-    queryKey: [...KEY, "sends", id, status, page],
-    queryFn: async () => data<{ total: number; page: number; rows: CampaignSend[] }>(await api.get(`/whatsapp/campaigns/${id}/sends`, { params: { status, page } })),
+    queryKey: [...KEY, "sends", id, f],
+    queryFn: async () => data<{ total: number; page: number; limit: number; rows: CampaignSend[] }>(await api.get(`/whatsapp/campaigns/${id}/sends`, { params: f })),
     enabled: !!id,
     retry: false,
     refetchInterval: 30_000,
+    placeholderData: (prev) => prev,
   });
 }
 
@@ -94,5 +97,14 @@ export function useCampaignAction() {
 export function useCampaignTest() {
   return useMutation({
     mutationFn: async ({ id, phone }: { id: string; phone: string }) => data<{ chat: string; currency: CampaignCurrency }>(await api.post(`/whatsapp/campaigns/${id}/test`, { phone })),
+  });
+}
+
+/** One person on the list, now, by hand. */
+export function useCampaignSendNow() {
+  const refresh = useRefresh();
+  return useMutation({
+    mutationFn: async ({ id, sendId }: { id: string; sendId: string }) => data<{ chat: string; name: string; currency: CampaignCurrency }>(await api.post(`/whatsapp/campaigns/${id}/sends/${sendId}/send`)),
+    onSettled: refresh,
   });
 }

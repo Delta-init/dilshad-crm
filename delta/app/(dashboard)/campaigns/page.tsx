@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { AnimatePresence, motion } from "framer-motion";
-import { AlertTriangle, FileImage, Megaphone, Pause, Pencil, Play, Plus, Send, Upload, X } from "lucide-react";
+import { AlertTriangle, FileImage, Megaphone, Pause, Pencil, Play, Plus, Search, Send, Upload, X } from "lucide-react";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
@@ -21,8 +21,8 @@ import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import { errMsg, useUploadFollowupFile } from "@/hooks/useWhatsApp";
 import {
-  useCampaignAction, useCampaignOptions, useCampaignPreview, useCampaigns, useCampaignSends, useCampaignTest, useSaveCampaign,
-  type Campaign, type CampaignCurrency, type CampaignInput, type CampaignMessage,
+  useCampaignAction, useCampaignOptions, useCampaignSendNow, useCampaignPreview, useCampaigns, useCampaignSends, useCampaignTest, useSaveCampaign,
+  type Campaign, type CampaignCurrency, type CampaignSend, type CampaignInput, type CampaignMessage,
 } from "@/hooks/useWhatsAppCampaigns";
 
 /**
@@ -201,7 +201,7 @@ function CampaignCard({ c, open, onToggle, onEdit }: { c: Campaign; open: boolea
             </motion.div>
           </div>
 
-          {started && <Sends id={c.id} />}
+          {started && <Sends id={c.id} senderName={c.sender.name} canSend={c.status === "running" || c.status === "paused"} />}
         </div>
       )}
 
@@ -224,12 +224,30 @@ function CampaignCard({ c, open, onToggle, onEdit }: { c: Campaign; open: boolea
   );
 }
 
+const COUNTRIES = [{ code: "971", name: "UAE" }, { code: "966", name: "Saudi Arabia" }, { code: "974", name: "Qatar" }, { code: "965", name: "Kuwait" }, { code: "968", name: "Oman" }, { code: "973", name: "Bahrain" }, { code: "91", name: "India" }];
+const day = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Dubai" });
 const SEND_TABS = [{ key: "", label: "All" }, { key: "sent", label: "Sent" }, { key: "waiting", label: "Waiting" }, { key: "skipped", label: "Skipped" }, { key: "failed", label: "Not sent" }];
 
-function Sends({ id }: { id: string }) {
+function Sends({ id, senderName, canSend }: { id: string; senderName: string; canSend: boolean }) {
   const [status, setStatus] = useState("");
   const [page, setPage] = useState(1);
-  const q = useCampaignSends(id, status, page);
+  const [limit, setLimit] = useState(50);
+  const [typed, setTyped] = useState("");
+  const [search, setSearch] = useState("");
+  const [code, setCode] = useState("all");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  // The search waits for typing to stop.
+  useEffect(() => { const t = setTimeout(() => { setSearch(typed.trim()); setPage(1); }, 350); return () => clearTimeout(t); }, [typed]);
+  const q = useCampaignSends(id, { status, q: search, code: code === "all" ? "" : code, from, to, page, limit });
+  const narrowed = !!search || code !== "all" || !!from || !!to;
+  const clear = () => { setTyped(""); setSearch(""); setCode("all"); setFrom(""); setTo(""); setPage(1); };
+  const sendNow = useCampaignSendNow();
+  const [asking, setAsking] = useState<CampaignSend | null>(null);
+  const go = (r: CampaignSend) => sendNow.mutate({ id, sendId: r.id }, {
+    onSuccess: () => toast.success(`Sent to ${r.name || "+" + r.chat}`),
+    onError: (e) => toast.error(errMsg(e, "It did not go")),
+  });
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap gap-1.5">
@@ -240,27 +258,88 @@ function Sends({ id }: { id: string }) {
           </button>
         ))}
       </div>
-      {q.isLoading ? <TableSkeleton rows={4} /> : !q.data?.rows.length ? <p className="py-3 text-sm text-muted-foreground">Nobody here.</p> : (
+      <div className="flex flex-col gap-2 lg:flex-row lg:items-end">
+        <div className="relative flex-1">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          <Input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="Search a name or a number…" className="pl-8" aria-label="Search" />
+        </div>
+        <div>
+          <Label className="text-xs text-muted-foreground">Country</Label>
+          <Select value={code} onValueChange={(v) => { setCode(v); setPage(1); }}>
+            <SelectTrigger className="mt-1 w-full lg:w-40"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All countries</SelectItem>
+              {COUNTRIES.map((c) => <SelectItem key={c.code} value={c.code}>+{c.code} {c.name}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        </div>
+        <div>
+          <Label htmlFor={`from-${id}`} className="text-xs text-muted-foreground">First message from</Label>
+          <Input id={`from-${id}`} type="date" value={from} max={to || undefined} onChange={(e) => { setFrom(e.target.value); setPage(1); }} className="mt-1 w-full lg:w-40" />
+        </div>
+        <div>
+          <Label htmlFor={`to-${id}`} className="text-xs text-muted-foreground">to</Label>
+          <Input id={`to-${id}`} type="date" value={to} min={from || undefined} onChange={(e) => { setTo(e.target.value); setPage(1); }} className="mt-1 w-full lg:w-40" />
+        </div>
+        <div>
+          <Label className="text-xs text-muted-foreground">Rows</Label>
+          <Select value={String(limit)} onValueChange={(v) => { setLimit(Number(v)); setPage(1); }}>
+            <SelectTrigger className="mt-1 w-full lg:w-24"><SelectValue /></SelectTrigger>
+            <SelectContent>{[25, 50, 100, 200].map((n) => <SelectItem key={n} value={String(n)}>{n}</SelectItem>)}</SelectContent>
+          </Select>
+        </div>
+        {narrowed && <Button variant="ghost" size="sm" onClick={clear}><X className="mr-1 h-3.5 w-3.5" />Clear</Button>}
+      </div>
+      {q.data && <p className="text-xs text-muted-foreground">{q.data.total} {q.data.total === 1 ? "person" : "people"}{narrowed || status ? " match" : ""}</p>}
+      {q.isLoading ? <TableSkeleton rows={4} /> : !q.data?.rows.length ? <p className="py-3 text-sm text-muted-foreground">{narrowed ? "Nobody matches." : "Nobody here."}</p> : (
         <div className="overflow-x-auto rounded-lg border border-border">
           <table className="w-full text-sm">
             <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
-              <tr><th className="px-3 py-2 font-medium">Lead</th><th className="px-3 py-2 font-medium">Number</th><th className="px-3 py-2 font-medium">Message</th><th className="px-3 py-2 font-medium">Status</th><th className="px-3 py-2 font-medium">When / why</th></tr>
+              <tr><th className="px-3 py-2 font-medium">Lead</th><th className="px-3 py-2 font-medium">Number</th><th className="px-3 py-2 font-medium">First message</th><th className="px-3 py-2 font-medium">Message</th><th className="px-3 py-2 font-medium">Status</th><th className="px-3 py-2 font-medium">When / why</th>{canSend && <th className="px-3 py-2" />}</tr>
             </thead>
             <tbody>
               {q.data.rows.map((r) => (
                 <tr key={r.id} className="border-t border-border">
                   <td className="px-3 py-2 text-foreground">{r.name || "—"}</td>
                   <td className="px-3 py-2 text-muted-foreground">+{r.chat}</td>
+                  <td className="px-3 py-2 text-muted-foreground">{r.firstMessageAt ? day(r.firstMessageAt) : "Never wrote"}</td>
                   <td className="px-3 py-2 text-muted-foreground">{r.currency}</td>
                   <td className="px-3 py-2 text-foreground">{r.status === "failed" ? "Not sent" : r.status === "sending" ? "Waiting" : r.status[0].toUpperCase() + r.status.slice(1)}</td>
-                  <td className="px-3 py-2 text-muted-foreground">{r.status === "sent" ? when(r.sentAt) : r.reason}</td>
+                  <td className="px-3 py-2 text-muted-foreground">{r.status === "sent" ? `${when(r.sentAt)}${r.reason ? ` · ${r.reason}` : ""}` : r.reason}</td>
+                  {canSend && (
+                    <td className="px-3 py-1.5 text-right">
+                      {(r.status === "waiting" || r.status === "failed") && (
+                        <motion.div whileTap={{ scale: 0.97 }} className="inline-block">
+                          <Button variant="outline" size="sm" disabled={sendNow.isPending} onClick={() => setAsking(r)}>
+                            <Send className="mr-1.5 h-3.5 w-3.5" />{sendNow.isPending && sendNow.variables?.sendId === r.id ? "Sending…" : "Send now"}
+                          </Button>
+                        </motion.div>
+                      )}
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       )}
-      {q.data && q.data.total > 50 && <Pager page={page} totalPages={Math.ceil(q.data.total / 50)} total={q.data.total} onPage={setPage} />}
+      {q.data && q.data.total > limit && <Pager page={page} totalPages={Math.ceil(q.data.total / limit)} total={q.data.total} onPage={setPage} />}
+
+      <AlertDialog open={!!asking} onOpenChange={(o) => { if (!o) setAsking(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Send to {asking?.name || `+${asking?.chat}`} now?</AlertDialogTitle>
+            <AlertDialogDescription>
+              The {asking?.currency} message goes to +{asking?.chat} from {senderName}&apos;s WhatsApp right away — outside the pace, the hours and the daily limit.
+              It cannot be taken back. Sending many in a row is what gets a number restricted.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Not now</AlertDialogCancel>
+            <AlertDialogAction onClick={() => { if (asking) go(asking); setAsking(null); }}>Send now</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

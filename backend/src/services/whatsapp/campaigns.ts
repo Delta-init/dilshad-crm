@@ -204,6 +204,63 @@ export async function campaignById(id: string) {
   return c;
 }
 
+/** When each of these numbers first wrote to the sender on WhatsApp. A number that never wrote is not in the answer. */
+async function firstMessages(sender: Types.ObjectId, keys: string[]): Promise<Map<string, Date>> {
+  const out = new Map<string, Date>();
+  for (let i = 0; i < keys.length; i += 500) {
+    const found = await WhatsAppMessage.aggregate<{ _id: string; at: Date }>([
+      { $match: { owner: sender, direction: "in", key: { $in: keys.slice(i, i + 500) } } },
+      { $group: { _id: "$key", at: { $min: "$at" } } },
+    ]);
+    for (const f of found) out.set(f._id, f.at);
+  }
+  return out;
+}
+
+/** Rows made before the list kept the first-message date: filled now, once. */
+async function fillFirstMessages(c: IWhatsAppCampaign): Promise<void> {
+  const rows = await WhatsAppCampaignSend.find({ campaign: c._id, firstMessageAt: { $exists: false } }).select("key").limit(5000).lean<{ _id: Types.ObjectId; key: string }[]>();
+  if (!rows.length) return;
+  const first = await firstMessages(c.sender, rows.map((r) => r.key));
+  await WhatsAppCampaignSend.bulkWrite(rows.map((r) => ({ updateOne: { filter: { _id: r._id }, update: { $set: { firstMessageAt: first.get(r.key) ?? null } } } })), { ordered: false });
+}
+
+export const SEND_PAGE_SIZES = [25, 50, 100, 200];
+/** The country codes a campaign writes to, longest first. */
+export const COUNTRY_CODES = [...GULF, "91"];
+const dubaiDay = (v: string, end: boolean) => (/^\d{4}-\d{2}-\d{2}$/.test(v) ? new Date(`${v}T${end ? "23:59:59.999" : "00:00:00.000"}+04:00`) : null);
+
+/**
+ * A campaign's list, a page at a time: by status, a search in the name or the number, the number's country code, and
+ * the days (Dubai) between which the person first wrote to the sender.
+ */
+export async function listSends(id: string, f: { status?: string; q?: string; code?: string; from?: string; to?: string; page?: number; limit?: number }) {
+  const c = await campaignById(id);
+  await fillFirstMessages(c);
+  const and: Record<string, unknown>[] = [{ campaign: c._id }];
+  if (f.status && ["waiting", "sent", "failed", "skipped"].includes(f.status)) and.push({ status: f.status === "waiting" ? { $in: ["waiting", "sending"] } : f.status });
+  if (f.code && COUNTRY_CODES.includes(f.code)) and.push({ chat: { $regex: `^${f.code}` } });
+  const q = String(f.q ?? "").trim().slice(0, 60);
+  if (q) {
+    const digits = q.replace(/\D/g, "");
+    const or: Record<string, unknown>[] = [{ leadName: { $regex: q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), $options: "i" } }];
+    if (digits.length >= 3) or.push({ chat: { $regex: digits } });
+    and.push({ $or: or });
+  }
+  const from = dubaiDay(String(f.from ?? ""), false), to = dubaiDay(String(f.to ?? ""), true);
+  if (from || to) and.push({ firstMessageAt: { ...(from ? { $gte: from } : {}), ...(to ? { $lte: to } : {}) } });
+  const limit = SEND_PAGE_SIZES.includes(Number(f.limit)) ? Number(f.limit) : 50;
+  const page = Math.max(1, Math.floor(Number(f.page)) || 1);
+  const [rows, total] = await Promise.all([
+    WhatsAppCampaignSend.find({ $and: and }).sort({ sentAt: -1, _id: 1 }).skip((page - 1) * limit).limit(limit).lean(),
+    WhatsAppCampaignSend.countDocuments({ $and: and }),
+  ]);
+  return {
+    total, page, limit,
+    rows: rows.map((r) => ({ id: String(r._id), lead: String(r.lead), name: r.leadName, chat: r.chat, currency: r.currency, status: r.status, reason: r.reason, sentAt: r.sentAt, firstMessageAt: r.firstMessageAt ?? null })),
+  };
+}
+
 /**
  * Started: the list is made now — who it goes to is settled at this moment — and the sending begins on the next
  * turn of the clock. Started again after a pause: carries on down the same list.
@@ -216,7 +273,8 @@ export async function startCampaign(id: string) {
   if (c.status === "draft") {
     const { rows } = await audience(c);
     if (!rows.length) throw new CampaignError("Nobody to send to: no open lead of this team matches");
-    await WhatsAppCampaignSend.insertMany(rows.map((r) => ({ ...r, campaign: c._id, status: "waiting" })), { ordered: false }).catch((err: { code?: number }) => {
+    const first = await firstMessages(c.sender, rows.map((r) => r.key));
+    await WhatsAppCampaignSend.insertMany(rows.map((r) => ({ ...r, campaign: c._id, status: "waiting", firstMessageAt: first.get(r.key) ?? null })), { ordered: false }).catch((err: { code?: number }) => {
       // A number already on the list (a second press of Start): the list stands as it is.
       if (err?.code !== 11000) throw err;
     });
@@ -259,6 +317,53 @@ export async function sendTest(id: string, phone: string) {
   if (!isConnected(String(c.sender))) throw new CampaignError("The sender's WhatsApp is not linked. Link it first.", 409);
   await deliver(String(c.sender), chat, c.messages[currency], "there");
   return { chat, currency };
+}
+
+const lastByHand = new Map<string, number>();
+/** Between two sent by hand in one campaign: a few seconds, so a row of presses is not a burst from the number. */
+const BY_HAND_GAP_MS = 5_000;
+
+/**
+ * One person on a campaign's list, sent now by hand (the user, 2026-11-29: "a button to send manually to a lead") —
+ * not waiting for the pace, the hours or the day's limit, since a person chose it; it counts in the day all the same.
+ * Only somebody still waiting or not sent, of a campaign that is sending or paused; never twice, never a closed lead,
+ * a student or somebody who asked to stop. `send` is the real thing unless a check passes its own.
+ */
+export async function sendOneNow(id: string, sendId: string, send: typeof deliver = deliver) {
+  const c = await campaignById(id);
+  if (c.status !== "running" && c.status !== "paused") throw new CampaignError(c.status === "draft" ? "Start the campaign first" : "This campaign has finished", 409);
+  if (!isConnected(String(c.sender))) throw new CampaignError("The sender's WhatsApp is not linked. Link it first.", 409);
+  const wait = BY_HAND_GAP_MS - (Date.now() - (lastByHand.get(String(c._id)) ?? 0));
+  if (wait > 0) throw new CampaignError(`Wait ${Math.ceil(wait / 1000)} seconds between two sent by hand`, 429);
+  // Taken first, so the automatic sender and a second press never send the same one.
+  const row = await WhatsAppCampaignSend.findOneAndUpdate({ _id: oid(sendId, "person on the list"), campaign: c._id, status: { $in: ["waiting", "failed"] } }, { $set: { status: "sending" } }, { new: true });
+  if (!row) {
+    const now = await WhatsAppCampaignSend.findOne({ _id: oid(sendId, "person on the list"), campaign: c._id }).select("status").lean<{ status: string } | null>();
+    if (!now) throw new CampaignError("No such person on this campaign's list", 404);
+    throw new CampaignError(now.status === "sent" ? "Already sent to them" : now.status === "sending" ? "It is being sent to them right now" : "They were skipped, so nothing is sent to them", 409);
+  }
+  const skip = async (reason: string): Promise<never> => {
+    await WhatsAppCampaignSend.updateOne({ _id: row._id }, { $set: { status: "skipped", reason } });
+    throw new CampaignError(`Not sent: ${reason.toLowerCase()}`, 409);
+  };
+  const lead = await Lead.findById(row.lead).select("status name").lean<{ status?: string; name?: string } | null>();
+  if (!lead) await skip("The lead is gone");
+  if (NOT_OPEN.includes(String(lead!.status))) await skip(`The lead is now ${lead!.status}`);
+  if (await WhatsAppOptOut.exists({ key: row.key })) await skip("Asked to stop");
+  if (await isStudentKey(row.key)) await skip("A student");
+  lastByHand.set(String(c._id), Date.now());
+  try {
+    await send(String(c.sender), row.chat, c.messages[row.currency], lead!.name ?? row.leadName);
+  } catch (err) {
+    const reason = (err instanceof Error ? err.message : String(err)).slice(0, 300);
+    await WhatsAppCampaignSend.updateOne({ _id: row._id }, { $set: { status: "failed", reason } });
+    throw new CampaignError(`Not sent: ${reason}`, 502);
+  }
+  await WhatsAppCampaignSend.updateOne({ _id: row._id }, { $set: { status: "sent", sentAt: new Date(), reason: "Sent by hand" } });
+  if (!(await WhatsAppCampaignSend.exists({ campaign: c._id, status: { $in: ["waiting", "sending"] } }))) {
+    await WhatsAppCampaign.updateOne({ _id: c._id }, { $set: { status: "done", nextBatchAt: null } });
+  }
+  return { chat: row.chat, name: row.leadName, currency: row.currency };
 }
 
 /** Anybody who answered the sender "stop" since the campaign began: off this campaign's list, and every later one. */
