@@ -88,6 +88,8 @@ export interface IWhatsAppCampaignSend {
   /** Why it was skipped or failed, in words. */
   reason: string;
   sentAt: Date | null;
+  /** When this person first wrote to the sender on WhatsApp — null: never. Not set at all on rows made before 2026-11-29 (filled when the list is opened). */
+  firstMessageAt?: Date | null;
   createdAt: Date;
 }
 
@@ -101,6 +103,7 @@ const sendSchema = new Schema<IWhatsAppCampaignSend>({
   status: { type: String, enum: ["waiting", "sending", "sent", "failed", "skipped"], default: "waiting" },
   reason: { type: String, default: "" },
   sentAt: { type: Date, default: null },
+  firstMessageAt: { type: Date },
 }, { timestamps: { createdAt: true, updatedAt: false }, collection: "whatsapp_campaign_sends" });
 
 // One row per number per campaign: what keeps anybody from getting it twice.

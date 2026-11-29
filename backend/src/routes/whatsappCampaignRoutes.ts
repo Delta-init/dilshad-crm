@@ -1,10 +1,9 @@
 import { Router, type NextFunction, type Response } from "express";
 import { authenticate } from "../middleware/auth.js";
 import { User } from "../models/User.js";
-import { WhatsAppCampaignSend } from "../models/WhatsAppCampaign.js";
 import { isSuperAdmin } from "../services/whatsapp/access.js";
 import {
-  audience, campaignById, campaignOptions, CampaignError, createCampaign, describe, listCampaigns, pauseCampaign, sendTest, startCampaign, updateCampaign,
+  audience, campaignById, campaignOptions, CampaignError, createCampaign, describe, listCampaigns, listSends, pauseCampaign, sendOneNow, sendTest, startCampaign, updateCampaign,
 } from "../services/whatsapp/campaigns.js";
 import { WhatsAppError } from "../services/whatsapp/service.js";
 import type { AuthenticatedRequest } from "../types/index.js";
@@ -81,20 +80,17 @@ router.post("/:id/pause", async (req, res, next) => {
   try { sendSuccess(res, "Campaign paused", await describe(await pauseCampaign(req.params.id))); } catch (err) { fail(res, next, err); }
 });
 
-/** GET /whatsapp/campaigns/:id/sends?status=&page= — the list it works through, 50 a page. */
+/** GET /whatsapp/campaigns/:id/sends?status=&q=&code=&from=&to=&page=&limit= — the list it works through: searched, by country code, by when they first wrote. */
 router.get("/:id/sends", async (req, res, next) => {
   try {
-    const c = await campaignById(req.params.id);
-    const status = String(req.query.status ?? "");
-    const page = Math.max(1, Number(req.query.page) || 1);
-    const q: Record<string, unknown> = { campaign: c._id };
-    if (["waiting", "sent", "failed", "skipped"].includes(status)) q.status = status === "waiting" ? { $in: ["waiting", "sending"] } : status;
-    const [rows, total] = await Promise.all([
-      WhatsAppCampaignSend.find(q).sort({ sentAt: -1, _id: 1 }).skip((page - 1) * 50).limit(50).lean(),
-      WhatsAppCampaignSend.countDocuments(q),
-    ]);
-    sendSuccess(res, "Sends", { total, page, rows: rows.map((r) => ({ id: String(r._id), lead: String(r.lead), name: r.leadName, chat: r.chat, currency: r.currency, status: r.status, reason: r.reason, sentAt: r.sentAt })) });
+    const s = (k: string) => String(req.query[k] ?? "");
+    sendSuccess(res, "Sends", await listSends(req.params.id, { status: s("status"), q: s("q"), code: s("code"), from: s("from"), to: s("to"), page: Number(req.query.page), limit: Number(req.query.limit) }));
   } catch (err) { fail(res, next, err); }
+});
+
+/** POST /whatsapp/campaigns/:id/sends/:sendId/send — that one person, now, by hand: outside the pace, the hours and the day's limit. */
+router.post("/:id/sends/:sendId/send", async (req, res, next) => {
+  try { sendSuccess(res, "Sent", await sendOneNow(req.params.id, req.params.sendId)); } catch (err) { fail(res, next, err); }
 });
 
 export default router;
