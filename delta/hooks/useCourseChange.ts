@@ -20,6 +20,8 @@ export interface CourseChangeInfo {
   course: { id: string; name: string } | null;
   fee: number;
   paid: number;
+  /** The invoice's fee and paid in the enrolment's own currency, as finance has them; null when finance bills it otherwise. */
+  inFinance?: { fee: number; paid: number } | null;
   invoice: { number: string; currency: string; totalMinor: number; paidMinor: number; balanceMinor: number } | null;
   changes: CourseChange[];
 }

@@ -104,6 +104,13 @@ async function financeState(student: StudentLite): Promise<{ whyNot: string; sta
   return { orgId, status: st, whyNot: "" };
 }
 
+/** The invoice's fee and what is paid on it, as finance has them — only where finance bills it in the enrolment's own currency. */
+function invoiceIn(st: EnrolmentStatus | undefined, currency: string): { fee: number; paid: number } | null {
+  if (!st || String(st.currency ?? "").toUpperCase() !== currency.toUpperCase()) return null;
+  if (!Number.isFinite(st.totalMinor) || !Number.isFinite(st.amountPaidMinor)) return null;
+  return { fee: st.totalMinor / 100, paid: st.amountPaidMinor / 100 };
+}
+
 export class CourseChangeService {
   /**
    * What the Change course dialog starts from: whether a change can be asked now (and if not, why), the course and fee
@@ -123,6 +130,8 @@ export class CourseChangeService {
       course: course ? { id: String(course._id), name: course.name } : null,
       fee: student.totalFee ?? 0,
       paid: student.paidAmount ?? 0,
+      // The invoice's own fee and paid, in the enrolment's currency — what the dialog measures against when it is there.
+      inFinance: invoiceIn(st, currencyOf(student.academy)),
       invoice: st
         ? { number: st.invoiceNumber, currency: st.currency, totalMinor: st.totalMinor, paidMinor: st.amountPaidMinor, balanceMinor: st.balanceMinor }
         : null,
@@ -160,16 +169,20 @@ export class CourseChangeService {
     if (!course) throw fail(422, "That course no longer exists — choose another.");
     if (course.status === "inactive") throw fail(422, `${course.name} isn't sold any more — choose another course.`);
 
-    // In the enrolment's own currency: a Bangalore close's fee and payments are rupees (its close took them so).
-    const currency = currencyOf(student.academy);
-    const paid = round2(student.paidAmount ?? 0);
-    if (minor(fee) < minor(paid)) throw fail(422, `${money(paid, currency)} is already paid — the new fee can't be less.`);
-    if (String(student.course ?? "") === String(course._id) && minor(fee) === minor(student.totalFee ?? 0)) {
-      throw fail(422, `It is on ${course.name} at ${money(fee, currency)} already — nothing to change.`);
-    }
-
     const state = await financeState(student);
     if (state.whyNot) throw fail(state.unreachable ? 502 : 409, state.whyNot);
+
+    // In the enrolment's own currency: a Bangalore close's fee and payments are rupees (its close took them so).
+    // Measured against the invoice as finance has it, where finance bills in that currency (2026-11-29): an enrolment
+    // here at 1,499 with 1,499 paid whose invoice stood at 999 was told "nothing to change" and could never be put right.
+    const currency = currencyOf(student.academy);
+    const inv = invoiceIn(state.status, currency);
+    const paid = inv ? inv.paid : round2(student.paidAmount ?? 0);
+    if (minor(fee) < minor(paid)) throw fail(422, `${money(paid, currency)} is already paid — the new fee can't be less.`);
+    const sameHere = String(student.course ?? "") === String(course._id) && minor(fee) === minor(student.totalFee ?? 0);
+    if (sameHere && (!inv || minor(inv.fee) === minor(fee))) {
+      throw fail(422, `It is on ${course.name} at ${money(fee, currency)} already — nothing to change.`);
+    }
 
     const me = await User.findById(viewer.userId).select("name email").lean<{ name?: string; email?: string }>();
     const externalId = key || crypto.randomUUID();

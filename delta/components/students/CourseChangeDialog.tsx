@@ -92,9 +92,12 @@ export function ChangeCourseDialog({ studentId, name, onClose }: { studentId: st
   const academy = info?.academy ?? "dubai";
   const money = (n: number) => fmtAcademy(n, academy);
   const fee = Number(feeInput);
-  const paid = info?.paid ?? 0;
+  // Against the invoice as finance has it, when it bills in this currency: the enrolment here can be ahead of it.
+  const fin = info?.inFinance ?? null;
+  const paid = fin ? fin.paid : info?.paid ?? 0;
   const picked = courses.find((c) => c._id === courseId);
-  const sameAsNow = !!info?.course && courseId === info.course.id && Math.round(fee * 100) === Math.round((info?.fee ?? 0) * 100);
+  const sameAsNow = !!info?.course && courseId === info.course.id && Math.round(fee * 100) === Math.round((info?.fee ?? 0) * 100)
+    && (!fin || Math.round(fin.fee * 100) === Math.round(fee * 100));
   const problem = !feeInput ? ""
     : !(fee > 0) ? "Enter the new fee"
     : Math.abs(fee * 100 - Math.round(fee * 100)) > 1e-6 ? "At most 2 decimals"
@@ -109,7 +112,8 @@ export function ChangeCourseDialog({ studentId, name, onClose }: { studentId: st
         <ResponsiveDialogHeader>
           <ResponsiveDialogTitle className="flex items-center gap-2"><ArrowRightLeft className="h-4 w-4 text-primary" /> Change course — {name}</ResponsiveDialogTitle>
           <ResponsiveDialogDescription>
-            {info?.course ? `Now ${info.course.name} at ${money(info.fee)}` : "The course"}{info?.invoice?.number ? ` · ${info.invoice.number}` : ""}.
+            {info?.course ? `Now ${info.course.name} at ${money(info.fee)}` : "The course"}{info?.invoice?.number ? ` · ${info.invoice.number}` : ""}
+            {fin && info && Math.round(fin.fee * 100) !== Math.round(info.fee * 100) ? ` — in finance at ${money(fin.fee)}` : ""}.
             {" "}Finance approves the change; then the invoice, the enrolment and the lead move to the new course.
           </ResponsiveDialogDescription>
         </ResponsiveDialogHeader>

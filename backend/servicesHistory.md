@@ -922,3 +922,6 @@ on the lead is marked done. `getUserLeadStats` also returns `meeting_done`.
   `listCampaigns`, `campaignOptions`, `runCampaigns(now, send?, pause?)` (one turn; `send` is a stand-in in checks),
   `startWhatsAppCampaigns()` (every 20 s from `index.ts`, with the WhatsApp links). Sent without `auto`, so a campaign
   message does not count in the automatic follow-up chain.
+- 2026-11-29 `courseChangeService` — `info()` adds `inFinance: { fee, paid } | null` (the invoice in the enrolment's own
+  currency, else null); `request()` asks finance before its checks and measures "already paid" and "nothing to change"
+  against the invoice when there is one (`invoiceIn`). An enrolment ahead of its invoice can now be sent.
