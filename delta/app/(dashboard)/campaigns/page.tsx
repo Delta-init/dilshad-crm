@@ -210,7 +210,7 @@ function CampaignCard({ c, open, onToggle, onEdit }: { c: Campaign; open: boolea
           <AlertDialogHeader>
             <AlertDialogTitle>Start “{c.name}”?</AlertDialogTitle>
             <AlertDialogDescription>
-              It will send from {c.sender.name}&apos;s WhatsApp to the open leads of {c.team.name}, two at a time, up to {c.dailyLimit} a day, inside working hours.
+              It will send from {c.sender.name}&apos;s WhatsApp to the open leads of {c.team.name}, two at a time, up to {c.dailyLimit} a day, every day of the week between the working day's hours.
               You can pause it, but a message that has gone cannot be taken back.
             </AlertDialogDescription>
           </AlertDialogHeader>
