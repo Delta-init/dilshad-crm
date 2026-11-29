@@ -53,7 +53,7 @@ router.get("/:id", async (req, res, next) => {
   try { sendSuccess(res, "Campaign", await describe(await campaignById(req.params.id))); } catch (err) { fail(res, next, err); }
 });
 
-/** PUT /whatsapp/campaigns/:id — changed, while it is still a draft. */
+/** PUT /whatsapp/campaigns/:id — changed, while it is a draft or paused (paused with nobody sent yet: back to a draft). */
 router.put("/:id", async (req, res, next) => {
   try { sendSuccess(res, "Campaign saved", await describe(await updateCampaign(req.params.id, req.body ?? {}))); } catch (err) { fail(res, next, err); }
 });

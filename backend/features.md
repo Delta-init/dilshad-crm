@@ -979,3 +979,8 @@ Nothing goes before a Super Admin presses Start; a started campaign cannot be ch
 `GET /:id/preview`, `POST /:id/test { phone }`, `POST /:id/start`, `POST /:id/pause`, `GET /:id/sends?status=&page=`.
 
 **Models**: `WhatsAppCampaign`, `WhatsAppCampaignSend` (unique campaign+number), `WhatsAppOptOut`.
+
+**Changing a campaign** (2026-11-29, later): a draft, or a paused one. Paused with nobody sent yet → back to a draft,
+its list made again at the next Start (sender, team, everything may change). Paused after some were sent → only the
+name, the messages (for those still waiting) and the daily limit. A sending campaign's answer carries `waitingFor`:
+why nothing is going (outside working hours, the sender not linked, the day's limit).

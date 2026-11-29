@@ -44,6 +44,7 @@ const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
 /** A lead in one of these is not written to. */
 export const NOT_OPEN = ["closed", "lost", "repeated", "wrong_number"];
 
+const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const GULF = ["971", "966", "974", "965", "968", "973"];
 
 /** Which price a number gets, by its country code: the Gulf dirhams, India rupees, anywhere else none. */
@@ -99,12 +100,32 @@ export async function createCampaign(input: Record<string, unknown>, byName: str
   return WhatsAppCampaign.create({ ...(await parse(input)), createdByName: byName });
 }
 
-/** Changed only while it has not gone out: a draft. Once started, the list is made and the messages are what people got. */
+/**
+ * Changed while it is a draft, or paused. A paused one nobody has been sent yet goes back to a draft — its list is
+ * thrown away and made again at the next Start, so the sender, the team and who it goes to can all change. Once
+ * somebody has been sent it, the list stands: only the name, the words and posters (for those still waiting) and the
+ * daily limit change.
+ */
 export async function updateCampaign(id: string, input: Record<string, unknown>) {
   const c = await WhatsAppCampaign.findById(oid(id, "campaign"));
   if (!c) throw new CampaignError("No such campaign", 404);
-  if (c.status !== "draft") throw new CampaignError("A campaign that has started cannot be changed. Pause it, or make a new one.", 409);
-  Object.assign(c, await parse(input));
+  if (c.status === "running") throw new CampaignError("Pause the campaign first, then change it.", 409);
+  if (c.status === "done") throw new CampaignError("This campaign has finished. Make a new one.", 409);
+  const next = await parse(input);
+  if (c.status === "paused") {
+    const gone = await WhatsAppCampaignSend.countDocuments({ campaign: c._id, status: { $in: ["sent", "failed", "sending"] } });
+    if (gone) {
+      if (String(next.sender) !== String(c.sender) || String(next.team) !== String(c.team) || next.onlyChatted !== c.onlyChatted) {
+        throw new CampaignError("Some have already been sent this campaign, so its sender, team and who it goes to stay as they are. Make a new campaign for that.", 409);
+      }
+    } else {
+      await WhatsAppCampaignSend.deleteMany({ campaign: c._id });
+      c.status = "draft";
+      c.startedAt = null;
+      c.nextBatchAt = null;
+    }
+  }
+  Object.assign(c, next);
   await c.save();
   return c;
 }
@@ -151,7 +172,17 @@ export async function describe(c: IWhatsAppCampaign) {
     Team.findById(c.team).select("name").lean<{ name?: string } | null>(),
     WhatsAppCampaignSend.countDocuments({ campaign: c._id, status: "sent", sentAt: { $gte: startOfDubaiDay(new Date()) } }),
   ]);
+  // Sending, yet nothing going: why, in words.
+  let waitingFor = "";
+  if (c.status === "running") {
+    const settings = await getAppSettings();
+    const wh = settings.workingHours;
+    if (!isConnected(String(c.sender))) waitingFor = `${sender?.name || "The sender"}'s WhatsApp is not linked — it carries on when it is linked again`;
+    else if (!isWithinWorkingHours(settings, new Date())) waitingFor = `Outside working hours (${wh.days.map((d) => DAYS[d]).join(", ")}, ${wh.start}–${wh.end}, ${wh.timezone}) — it sends when they begin`;
+    else if (sentToday >= c.dailyLimit) waitingFor = `Today's limit of ${c.dailyLimit} is reached — it carries on tomorrow`;
+  }
   return {
+    waitingFor,
     id: String(c._id), name: c.name, status: c.status, onlyChatted: c.onlyChatted, dailyLimit: c.dailyLimit, messages: c.messages,
     sender: { id: String(c.sender), name: sender?.name ?? "", linked: isConnected(String(c.sender)) },
     team: { id: String(c.team), name: team?.name ?? "" },

@@ -18,6 +18,8 @@ export interface Campaign {
   sender: { id: string; name: string; linked: boolean };
   team: { id: string; name: string };
   startedAt: string | null; nextBatchAt: string | null; createdByName: string; createdAt: string;
+  /** Sending, yet nothing going: why (outside working hours, the sender not linked, the day's limit). */
+  waitingFor?: string;
   progress: { waiting: number; sent: number; failed: number; skipped: number; sentToday: number };
 }
 export interface CampaignInput {
