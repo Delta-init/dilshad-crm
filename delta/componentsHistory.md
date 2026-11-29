@@ -1312,3 +1312,7 @@ A new close starts "Bonus given?" at yes with the course's bonus, marked "From t
 ### WhatsApp campaigns (2026-11-29)
 - `app/(dashboard)/campaigns/page.tsx` (new) — `/campaigns`; the cards, the form, the sends table. `Sidebar` entry
   "Campaigns", shown to a Super Admin only.
+- 2026-11-29 `ChangeCourseDialog` — measures against `info.inFinance` (the invoice's fee and paid) when the API gives it:
+  Paid so far, Left after the change, "can't be less", and "That is the course and fee it has now" only when the invoice
+  agrees; the description adds "— in finance at …" when the enrolment and the invoice differ. `useCourseChange`'s
+  `CourseChangeInfo` gains `inFinance?`.

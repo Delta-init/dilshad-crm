@@ -406,3 +406,15 @@ looser route keeps the old route's permission: the contact stamp on `POST /calls
   enrolment that already differs from finance.
 
 > Anything finance has billed changes through finance, never by editing it here.
+
+## Change course said "nothing to change" when finance's invoice was behind the enrolment (2026-11-29)
+- **Bug**: an AI Academy enrolment stood here at INR 1,499 with 1,499 paid while its finance invoice stayed at INR 999
+  (a second INR 500 payment never reached finance). Picking the course at 1,499 was refused in the dialog and on the
+  server — both compared only with the enrolment's own fee and paid, never with the invoice — so it could not be sent.
+- **Fix**: `CourseChangeService.request` asks finance first and measures against the invoice (`invoiceIn`) when finance
+  bills it in the enrolment's own currency: "nothing to change" only when the invoice agrees too, and "can't be less
+  than paid" against finance's paid. `info()` returns `inFinance { fee, paid }`; the dialog uses it for its checks and
+  for Paid so far / Left after the change, and says "in finance at …" when the two differ. Finance's own refusal already
+  compares with the invoice.
+
+> When the CRM and finance can differ, a check about finance's invoice reads finance's figures.
