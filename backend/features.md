@@ -984,3 +984,6 @@ Nothing goes before a Super Admin presses Start; a started campaign cannot be ch
 its list made again at the next Start (sender, team, everything may change). Paused after some were sent → only the
 name, the messages (for those still waiting) and the daily limit. A sending campaign's answer carries `waitingFor`:
 why nothing is going (outside working hours, the sender not linked, the day's limit).
+
+**Days** (2026-11-29, later): a campaign sends every day of the week, between the working day's start and end times —
+the CRM's working *days* no longer hold it back.

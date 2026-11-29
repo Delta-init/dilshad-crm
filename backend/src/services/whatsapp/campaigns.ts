@@ -18,7 +18,7 @@ import { connectedOwnerIds, intlNumbers, isConnected, mediaPath, sendFile, sendT
  * WhatsApp campaigns (2026-11-29) — see models/WhatsAppCampaign.ts for what one is.
  *
  * How it sends, and why that slowly: two people, then a wait of about two minutes, then the next two — never more
- * than the day's limit, only inside the working hours, only while the sender's WhatsApp is linked. A linked personal
+ * than the day's limit, any day of the week but only inside the working hours' times, only while the sender's WhatsApp is linked. A linked personal
  * number that sends a lot at once is the one WhatsApp bans, and a ban costs that person their chats. The pace lowers
  * that risk; it does not remove it.
  *
@@ -44,7 +44,12 @@ const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
 /** A lead in one of these is not written to. */
 export const NOT_OPEN = ["closed", "lost", "repeated", "wrong_number"];
 
-const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+/**
+ * When a campaign may send: every day of the week (the user, 2026-11-29: "enable Sunday also"), between the hours the
+ * CRM's working day starts and ends, in its timezone. The working *days* are for the staff's clocks, not for this.
+ */
+const inSendingHours = (settings: Awaited<ReturnType<typeof getAppSettings>>, at: Date) =>
+  isWithinWorkingHours({ workingHours: { ...settings.workingHours, days: [0, 1, 2, 3, 4, 5, 6] } }, at);
 const GULF = ["971", "966", "974", "965", "968", "973"];
 
 /** Which price a number gets, by its country code: the Gulf dirhams, India rupees, anywhere else none. */
@@ -178,7 +183,7 @@ export async function describe(c: IWhatsAppCampaign) {
     const settings = await getAppSettings();
     const wh = settings.workingHours;
     if (!isConnected(String(c.sender))) waitingFor = `${sender?.name || "The sender"}'s WhatsApp is not linked — it carries on when it is linked again`;
-    else if (!isWithinWorkingHours(settings, new Date())) waitingFor = `Outside working hours (${wh.days.map((d) => DAYS[d]).join(", ")}, ${wh.start}–${wh.end}, ${wh.timezone}) — it sends when they begin`;
+    else if (!inSendingHours(settings, new Date())) waitingFor = `Outside sending hours (every day, ${wh.start}–${wh.end}, ${wh.timezone}) — it sends when they begin`;
     else if (sentToday >= c.dailyLimit) waitingFor = `Today's limit of ${c.dailyLimit} is reached — it carries on tomorrow`;
   }
   return {
@@ -274,7 +279,7 @@ async function readOptOuts(c: IWhatsAppCampaign, now: Date): Promise<number> {
 let running = false;
 
 /**
- * One turn: for each running campaign whose wait is over — and only inside working hours, with the sender linked and
+ * One turn: for each running campaign whose wait is over — and only between the working day's hours (any day of the week), with the sender linked and
  * under the day's limit — the next two on its list. Each is looked at again just before it goes: still an open lead,
  * not a student, not opted out. `send` is the real thing unless a check passes its own.
  */
@@ -288,7 +293,7 @@ export async function runCampaigns(now = new Date(), send: typeof deliver = deli
   try {
     const due = await WhatsAppCampaign.find({ status: "running", $or: [{ nextBatchAt: null }, { nextBatchAt: { $lte: now } }] });
     if (!due.length) return out;
-    if (!isWithinWorkingHours(await getAppSettings(), now)) return out;
+    if (!inSendingHours(await getAppSettings(), now)) return out;
     for (const c of due) {
       const sender = String(c.sender);
       await readOptOuts(c, now);
