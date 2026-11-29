@@ -134,9 +134,14 @@ function CampaignCard({ c, open, onToggle, onEdit }: { c: Campaign; open: boolea
               {c.status === "running" && c.nextBatchAt ? ` · next at ${when(c.nextBatchAt)}` : ""}
             </p>
           )}
+          {c.waitingFor && (
+            <p className="mt-1 flex items-start gap-1.5 text-sm text-amber-600 dark:text-amber-400">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />Not sending right now: {c.waitingFor}.
+            </p>
+          )}
         </button>
         <div className="flex flex-wrap gap-2">
-          {c.status === "draft" && <motion.div whileTap={{ scale: 0.97 }}><Button variant="outline" size="sm" onClick={onEdit}><Pencil className="mr-1.5 h-3.5 w-3.5" />Change</Button></motion.div>}
+          {(c.status === "draft" || c.status === "paused") && <motion.div whileTap={{ scale: 0.97 }}><Button variant="outline" size="sm" onClick={onEdit}><Pencil className="mr-1.5 h-3.5 w-3.5" />Change</Button></motion.div>}
           {c.status === "running" && <motion.div whileTap={{ scale: 0.97 }}><Button variant="outline" size="sm" disabled={act.isPending} onClick={() => run("pause")}><Pause className="mr-1.5 h-3.5 w-3.5" />Pause</Button></motion.div>}
           {c.status === "paused" && <motion.div whileTap={{ scale: 0.97 }}><Button size="sm" disabled={act.isPending} onClick={() => run("start")}><Play className="mr-1.5 h-3.5 w-3.5" />Carry on</Button></motion.div>}
           {c.status === "draft" && <motion.div whileTap={{ scale: 0.97 }}><Button size="sm" disabled={act.isPending} onClick={() => setConfirm(true)}><Play className="mr-1.5 h-3.5 w-3.5" />Start</Button></motion.div>}
@@ -268,6 +273,9 @@ function CampaignForm({ campaign, onClose }: { campaign: Campaign | null; onClos
     : EMPTY);
   const setMsg = (k: CampaignCurrency, patch: Partial<CampaignMessage>) => setF((x) => ({ ...x, messages: { ...x.messages, [k]: { ...x.messages[k], ...patch } } }));
   const has = (k: CampaignCurrency) => !!f.messages[k].text.trim() || !!f.messages[k].file;
+  // Paused after some were sent: the list stands, so who sends and who gets it stay as they are.
+  const locked = !!campaign && campaign.status === "paused" && campaign.progress.sent + campaign.progress.failed > 0;
+  const backToDraft = !!campaign && campaign.status === "paused" && !locked;
 
   const submit = () => {
     if (!f.name.trim()) { toast.error("Give the campaign a name"); return; }
@@ -276,7 +284,7 @@ function CampaignForm({ campaign, onClose }: { campaign: Campaign | null; onClos
     if (!has("AED") && !has("INR")) { toast.error("Add what it sends: words or a poster, for AED, INR or both"); return; }
     if (!(f.dailyLimit >= 1 && f.dailyLimit <= 300)) { toast.error("The daily limit is 1 to 300 messages"); return; }
     save.mutate({ id: campaign?.id, input: f }, {
-      onSuccess: () => { toast.success("Saved as a draft — nothing has been sent"); onClose(); },
+      onSuccess: () => { toast.success(locked ? "Saved — press Carry on to send again" : backToDraft ? "Saved — it is a draft again, press Start to send" : "Saved as a draft — nothing has been sent"); onClose(); },
       onError: (e) => toast.error(errMsg(e, "Could not save")),
     });
   };
@@ -291,6 +299,13 @@ function CampaignForm({ campaign, onClose }: { campaign: Campaign | null; onClos
         </div>
 
         <div className="space-y-4">
+          {(locked || backToDraft) && (
+            <p className="rounded-lg border border-border bg-muted/40 p-3 text-sm text-muted-foreground">
+              {locked
+                ? "Some have already been sent this campaign, so the sender, the team and who it goes to stay as they are. The name, the messages (for those still waiting) and the daily limit can change."
+                : "Nobody has been sent this yet. Saving makes it a draft again — the list is made afresh when you press Start."}
+            </p>
+          )}
           <div>
             <Label htmlFor="c-name">Name</Label>
             <Input id="c-name" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="AI Academy offer" className="mt-1" maxLength={120} />
@@ -298,7 +313,7 @@ function CampaignForm({ campaign, onClose }: { campaign: Campaign | null; onClos
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
               <Label>Whose WhatsApp sends it</Label>
-              <Select value={f.sender} onValueChange={(v) => setF({ ...f, sender: v })}>
+              <Select value={f.sender} onValueChange={(v) => setF({ ...f, sender: v })} disabled={locked}>
                 <SelectTrigger className="mt-1"><SelectValue placeholder={options.isLoading ? "Loading…" : "Pick a person"} /></SelectTrigger>
                 <SelectContent>
                   {(options.data?.senders ?? []).map((s) => <SelectItem key={s.id} value={s.id}>{s.name}{s.phone ? ` · +${s.phone}` : ""}{s.linked ? "" : " (not linked now)"}</SelectItem>)}
@@ -308,7 +323,7 @@ function CampaignForm({ campaign, onClose }: { campaign: Campaign | null; onClos
             </div>
             <div>
               <Label>Team whose open leads get it</Label>
-              <Select value={f.team} onValueChange={(v) => setF({ ...f, team: v })}>
+              <Select value={f.team} onValueChange={(v) => setF({ ...f, team: v })} disabled={locked}>
                 <SelectTrigger className="mt-1"><SelectValue placeholder={options.isLoading ? "Loading…" : "Pick a team"} /></SelectTrigger>
                 <SelectContent>{(options.data?.teams ?? []).map((t) => <SelectItem key={t.id} value={t.id}>{t.name}</SelectItem>)}</SelectContent>
               </Select>
@@ -326,7 +341,7 @@ function CampaignForm({ campaign, onClose }: { campaign: Campaign | null; onClos
               <Input id="c-limit" type="number" min={1} max={300} value={f.dailyLimit} onChange={(e) => setF({ ...f, dailyLimit: Number(e.target.value) })} className="mt-1" />
             </div>
             <div className="flex items-start gap-3 rounded-lg border border-border p-3">
-              <Switch checked={f.onlyChatted} onCheckedChange={(v) => setF({ ...f, onlyChatted: v })} aria-label="Only people who already chat with the sender" />
+              <Switch checked={f.onlyChatted} disabled={locked} onCheckedChange={(v) => setF({ ...f, onlyChatted: v })} aria-label="Only people who already chat with the sender" />
               <div className="text-sm">
                 <p className="font-medium text-foreground">Only people who already chat with the sender</p>
                 <p className="text-muted-foreground">Off sends to strangers too — the people most likely to report the number.</p>
@@ -337,7 +352,7 @@ function CampaignForm({ campaign, onClose }: { campaign: Campaign | null; onClos
 
         <div className="mt-5 flex justify-end gap-2">
           <Button variant="outline" onClick={onClose}>Cancel</Button>
-          <motion.div whileTap={{ scale: 0.97 }}><Button onClick={submit} disabled={save.isPending}>{save.isPending ? "Saving…" : "Save as draft"}</Button></motion.div>
+          <motion.div whileTap={{ scale: 0.97 }}><Button onClick={submit} disabled={save.isPending}>{save.isPending ? "Saving…" : locked ? "Save" : "Save as draft"}</Button></motion.div>
         </div>
       </motion.div>
     </motion.div>
