@@ -4,7 +4,7 @@ import { Types } from "mongoose";
 import { Lead } from "../../models/Lead.js";
 import { Team } from "../../models/Team.js";
 import { User } from "../../models/User.js";
-import { WhatsAppLink, WhatsAppMessage } from "../../models/WhatsAppMessage.js";
+import { WhatsAppMessage } from "../../models/WhatsAppMessage.js";
 import {
   WhatsAppCampaign, WhatsAppCampaignSend, WhatsAppOptOut,
   type CampaignCurrency, type ICampaignFile, type ICampaignMessage, type IWhatsAppCampaign,
@@ -12,7 +12,7 @@ import {
 import { getAppSettings, isWithinWorkingHours } from "../settingsService.js";
 import { isStudentKey } from "./chatExtras.js";
 import { phoneKey } from "./leads.js";
-import { intlNumbers, isConnected, mediaPath, sendFile, sendText, whatsappEnabled } from "./service.js";
+import { connectedOwnerIds, intlNumbers, isConnected, mediaPath, sendFile, sendText, status, whatsappEnabled } from "./service.js";
 
 /*
  * WhatsApp campaigns (2026-11-29) — see models/WhatsAppCampaign.ts for what one is.
@@ -308,17 +308,20 @@ export function startWhatsAppCampaigns(): void {
   }, 20_000);
 }
 
-/** Who can send and to which team: people with a WhatsApp linked in the CRM, and the teams. */
+/**
+ * Who can send and to which team: people whose WhatsApp is linked now, then those who linked before (they have chats)
+ * and would need to link again — and the teams.
+ */
 export async function campaignOptions() {
-  const [links, teams] = await Promise.all([
-    WhatsAppLink.find().select("owner phone").lean<{ owner: Types.ObjectId; phone?: string }[]>(),
+  const [owners, teams] = await Promise.all([
+    WhatsAppMessage.distinct("owner") as Promise<Types.ObjectId[]>,
     Team.find({ status: "active" }).select("name").sort({ name: 1 }).lean<{ _id: Types.ObjectId; name: string }[]>(),
   ]);
-  const users = await User.find({ _id: { $in: links.map((l) => l.owner) } }).select("name").lean<{ _id: Types.ObjectId; name?: string }[]>();
-  const nameOf = new Map(users.map((u) => [String(u._id), u.name ?? ""]));
+  const ids = [...new Set([...connectedOwnerIds(), ...owners.map(String)])].filter((x) => Types.ObjectId.isValid(x));
+  const users = await User.find({ _id: { $in: ids }, status: { $ne: "inactive" } }).select("name email").lean<{ _id: Types.ObjectId; name?: string; email?: string }[]>();
   return {
-    senders: links.map((l) => ({ id: String(l.owner), name: nameOf.get(String(l.owner)) ?? "", phone: l.phone ?? "", linked: isConnected(String(l.owner)) }))
-      .filter((s) => s.name).sort((a, b) => a.name.localeCompare(b.name)),
+    senders: users.map((u) => { const st = status(String(u._id)); return { id: String(u._id), name: String(u.name || u.email || ""), phone: st.phone, linked: st.status === "connected" }; })
+      .filter((x) => x.name).sort((a, b) => Number(b.linked) - Number(a.linked) || a.name.localeCompare(b.name)),
     teams: teams.map((t) => ({ id: String(t._id), name: t.name })),
   };
 }
