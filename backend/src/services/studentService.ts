@@ -638,6 +638,8 @@ export class StudentService {
 
     const course = student.course ? await Course.findById(student.course).lean() : null;
     const rep = student.assignedTo ? await User.findById(student.assignedTo).select("name email").lean() : null;
+    // The lead's team, by name (2026-11-30): finance splits the Remote CRM by team in its reports.
+    const team = await teamNameOfLead(student.leadId);
     // The academy it was closed for (2026-10-10): its course item and LMS courses (financeCourseOf), its currency.
     const academy = academyOf(student);
     const base = ACADEMY_CURRENCY[academy];
@@ -654,6 +656,7 @@ export class StudentService {
       // Dubai or Bangalore — always said, so finance, the LMS and CS
       // Portal never have to guess it from which organization this came in.
       academy,
+      ...(team ? { team } : {}),
       customer: {
         name: student.name,
         email: student.email ?? "",
@@ -1984,4 +1987,15 @@ export class StudentService {
     };
   }
 
+}
+
+/** A lead's team, by its name — what finance shows beside "Remote CRM" (2026-11-30). Empty when it has none. */
+export async function teamNameOfLead(leadId: unknown): Promise<string> {
+  if (!leadId) return "";
+  const { Lead } = await import("../models/Lead.js");
+  const { Team } = await import("../models/Team.js");
+  const lead = await Lead.findById(leadId).select("team").lean<{ team?: unknown } | null>();
+  if (!lead?.team) return "";
+  const team = await Team.findById(lead.team).select("name").lean<{ name?: string } | null>();
+  return String(team?.name ?? "").trim().slice(0, 80);
 }
