@@ -370,7 +370,7 @@ export interface ICommissionSale extends Document {
   /** `inr`: the payment was handed over in rupees (2026-11-13) — that share of each line is earned at its rupee amount. */
   collections?: { paidAt: Date; share: number; inr?: boolean }[];
   /** The plan row as it was when decided — what the lines are paid from; the `…Inr` its rupee amounts, where it has any. */
-  plan: { sales: number; tl: number; sm: number; creditUsd: number; salesInr?: number; tlInr?: number; smInr?: number };
+  plan: { sales: number; tl: number; sm: number; creditUsd: number; salesInr?: number; tlInr?: number; smInr?: number; partPays?: boolean };
   state: CommissionSaleState;
   /** Why it is waiting, excluded or reversed. */
   reason: string;

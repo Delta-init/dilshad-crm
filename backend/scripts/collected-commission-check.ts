@@ -379,6 +379,36 @@ const mRzpNote = await sale("Bea", T1, { date: "2027-01-12T08:00:00Z", fee: 1500
 check("…a close row that names Razorpay in its note is rupees; one naming POS, and a balance payment by POS, are not",
   (await paidIn(mRzpNote)) === "400 400₹ 300₹ 400", await paidIn(mRzpNote));
 
+/* ── 7. A course that pays on part payments (2026-12-03) ──────────────── */
+section("7. A course that pays on part payments — each payment earns its share in its month");
+{
+  const { planOf } = await import("../src/services/commissionService.js");
+  check("the course's switch is carried on its plan row; absent when off", planOf({ commission: { sales: 230, partPays: true } }).partPays === true && !("partPays" in planOf({ commission: { sales: 230 } })));
+  // 75 % in February, the balance in March.
+  const part = await sale("Bea", T1, { date: "2027-02-05T08:00:00Z", fee: 2000, pays: [{ amount: 1500, paidAt: "2027-02-05T00:00:00Z" }, { amount: 500, paidAt: "2027-03-04T00:00:00Z", finance: approvedBp("bp-part") }] });
+  // The same, on a course without the switch.
+  const whole = await sale("Cal", T1, { date: "2027-02-06T08:00:00Z", fee: 2000, pays: [{ amount: 1500, paidAt: "2027-02-06T00:00:00Z" }] });
+  // Still owing, on a course with the switch.
+  const owing = await sale("Oli", T2, { date: "2027-02-07T08:00:00Z", fee: 2000, pays: [{ amount: 500, paidAt: "2027-02-07T00:00:00Z" }] });
+  await CommissionSale.updateMany({ student: { $in: [part.studentId, owing.studentId].map((id) => new Types.ObjectId(id)) } }, { $set: { "plan.partPays": true } });
+  await refreshPaidShares();
+  const feb = await svc.getEarnings(viewer("Admin"), "2027-02"), mar = await svc.getEarnings(viewer("Admin"), "2027-03");
+  const line = (e: typeof feb, sold: { name: string }, role = "sales") => saleRow(e, sold)?.lines?.find((l: any) => l.role === role);
+  check("happy: 75 % paid in February → 172.50 of 230 earned in February (the balance came in since: nothing left to earn)", line(feb, part)?.earned === 172.5 && line(feb, part)?.balance === 0 && saleRow(feb, part)?.partPays === true, j(saleRow(feb, part)));
+  check("…the Sales Manager's line the same way: 63.75 of 85", line(feb, part, "sm")?.earned === 63.75, j(line(feb, part, "sm")));
+  check("…the balance paid in March earns the last 57.50 there, nothing left", line(mar, part)?.earned === 57.5 && line(mar, part)?.balance === 0, j(line(mar, part)));
+  check("edge: a course without the switch still waits whole — nothing earned, 230 waiting", line(feb, whole)?.earned === 0 && line(feb, whole)?.balance === 230 && !saleRow(feb, whole)?.partPays, j(saleRow(feb, whole)));
+  check("edge: 25 % paid and still owing → 57.50 earned, 172.50 on the balance", line(feb, owing)?.earned === 57.5 && line(feb, owing)?.balance === 172.5, j(line(feb, owing)));
+  const beaFeb = (await payRows("2027-02", slabs)).find((r) => r.name === "Bea");
+  check("My Pay: Bea's February has the 172.50 earned", beaFeb?.commission.earned === 172.5 && beaFeb?.commission.balance === 0, j(beaFeb?.commission));
+  const oliFeb = (await payRows("2027-02", slabs)).find((r) => r.name === "Oli");
+  check("My Pay: Oli, still owed 75 %, has 57.50 earned and 172.50 on the balance", oliFeb?.commission.earned === 57.5 && oliFeb?.commission.balance === 172.5, j(oliFeb?.commission));
+  const febBook = await closings.listDailyClosings({ dateFrom: "2027-02-01", dateTo: "2027-02-28" }, viewer("Bea") as never);
+  check("Daily Closings: the same on the closing, as its closer sees it", row(febBook, part.studentId)?.commission?.earned === 172.5 && row(febBook, part.studentId)?.commission?.balance === 0, j(row(febBook, part.studentId)?.commission));
+  const asCal = await svc.getEarnings(viewer("Cal"), "2027-02");
+  check("permission: another BDE sees none of it", !(asCal.sales as any[]).some((x) => x.studentName === part.name), j(asCal.sales.map((x: any) => x.studentName)));
+}
+
 console.log(`\n${checks - failures}/${checks} checks passed`);
 await mongoose.disconnect();
 process.exit(failures ? 1 : 0);

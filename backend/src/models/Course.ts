@@ -117,6 +117,8 @@ const courseSchema = new Schema<ICourse>(
       salesInr: { type: Number, min: 0, default: 0 },
       tlInr: { type: Number, min: 0, default: 0 },
       smInr: { type: Number, min: 0, default: 0 },
+      /** Part payments earn commission (2026-12-03): Root's plan's switch for the course, mirrored in — never edited in the CRM. */
+      partPays: { type: Boolean, default: false },
       updatedAt: { type: Date },
       updatedBy: { type: Schema.Types.ObjectId, ref: "User" },
     },

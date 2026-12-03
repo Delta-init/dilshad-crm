@@ -80,6 +80,8 @@ const commissionSaleSchema = new Schema<ICommissionSale>(
       salesInr: { type: Number },
       tlInr: { type: Number },
       smInr: { type: Number },
+      // The course paid on part payments when the sale was decided (2026-12-03); absent: paid in full first.
+      partPays: { type: Boolean },
     },
     state: {
       type: String,

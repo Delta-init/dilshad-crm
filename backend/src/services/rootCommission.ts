@@ -56,7 +56,7 @@ export interface RootPlan {
   salesManager: { id: string; name: string } | null;
   excluded: Array<{ id: string; name: string }>;
   /** `…Inr` (2026-11-13): the course's rupee amounts; absent from a Root before them (none). */
-  courses: Array<{ courseId: string; name: string; sales: number; tl: number; sm: number; creditUsd: number; salesInr?: number; tlInr?: number; smInr?: number }>;
+  courses: Array<{ courseId: string; name: string; sales: number; tl: number; sm: number; creditUsd: number; salesInr?: number; tlInr?: number; smInr?: number; partPays?: boolean }>;
   month: string;
   slabsFrom: string;
   slabs: Record<"sales" | "tl" | "sm", ISlabRow[]>;
@@ -99,7 +99,7 @@ export async function rootSlabs(month: string): Promise<{ slabs: ISlabs; from: s
 }
 
 /** `…Inr` (2026-11-13): the course's rupee amounts, what the part of a sale paid in rupees pays; absent from a Root before them. */
-type Amounts = { sales: number; tl: number; sm: number; creditUsd: number; salesInr?: number; tlInr?: number; smInr?: number };
+type Amounts = { sales: number; tl: number; sm: number; creditUsd: number; salesInr?: number; tlInr?: number; smInr?: number; partPays?: boolean };
 export interface RootResolved {
   state: "counted" | "waiting" | "excluded";
   reason: string;
@@ -116,7 +116,7 @@ export interface RootResolved {
 function heldAmounts(a: Amounts): Amounts {
   const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0);
   const inr = { salesInr: n(a.salesInr), tlInr: n(a.tlInr), smInr: n(a.smInr) };
-  return { sales: n(a.sales), tl: n(a.tl), sm: n(a.sm), creditUsd: n(a.creditUsd), ...(inr.salesInr + inr.tlInr + inr.smInr > 0 ? inr : {}) };
+  return { sales: n(a.sales), tl: n(a.tl), sm: n(a.sm), creditUsd: n(a.creditUsd), ...(inr.salesInr + inr.tlInr + inr.smInr > 0 ? inr : {}), ...(a.partPays === true ? { partPays: true } : {}) };
 }
 
 /**
@@ -158,6 +158,8 @@ export async function rootResolve(input: {
       sales: r.plan.sales, tl: r.plan.tl, sm: r.plan.sm, creditUsd: r.plan.creditUsd,
       ...(rupees(r.plan.salesInr) + rupees(r.plan.tlInr) + rupees(r.plan.smInr) > 0
         ? { salesInr: rupees(r.plan.salesInr), tlInr: rupees(r.plan.tlInr), smInr: rupees(r.plan.smInr) } : {}),
+      // Part payments earn (2026-12-03): the course's switch in Root's plan, kept on the sale.
+      ...(r.plan.partPays === true ? { partPays: true } : {}),
     },
   };
 }
@@ -202,11 +204,13 @@ export async function mirrorRootPlan(month: string): Promise<string[]> {
     if (!course) continue;
     const now = (course.commission ?? {}) as Partial<Amounts>;
     // The rupee amounts as plain numbers, 0 for none — what the course keeps (a course from before them has none).
-    const row: Required<Amounts> = { sales: c.sales, tl: c.tl, sm: c.sm, creditUsd: c.creditUsd, salesInr: rupees(c.salesInr), tlInr: rupees(c.tlInr), smInr: rupees(c.smInr) };
-    if (KEYS.every((k) => (now[k] ?? 0) === row[k])) continue;
+    const row: Required<Omit<Amounts, "partPays">> = { sales: c.sales, tl: c.tl, sm: c.sm, creditUsd: c.creditUsd, salesInr: rupees(c.salesInr), tlInr: rupees(c.tlInr), smInr: rupees(c.smInr) };
+    // Part payments earn (2026-12-03): the course's switch, mirrored with its amounts.
+    const partPays = c.partPays === true;
+    if (KEYS.every((k) => (now[k] ?? 0) === row[k]) && (now.partPays === true) === partPays) continue;
     await Course.updateOne(
       { _id: course._id },
-      { $set: { ...Object.fromEntries(KEYS.map((k) => [`commission.${k}`, row[k]])), "commission.updatedAt": new Date() } },
+      { $set: { ...Object.fromEntries(KEYS.map((k) => [`commission.${k}`, row[k]])), "commission.partPays": partPays, "commission.updatedAt": new Date() } },
     );
     changed.push(String(course.name ?? c.courseId));
   }

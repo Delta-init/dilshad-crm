@@ -190,6 +190,8 @@ export interface CommissionSale {
   monthShare?: number;
   /** When the client finished paying — the commission is earned then; null while they owe (2026-10-31). */
   paidInFullAt?: string | null;
+  /** The course pays on part payments (2026-12-03): each payment earned its share; the balance is what is still owed. */
+  partPays?: boolean;
   /** From finance's old books (2026-11-25): an old invoice, no enrolment here. */
   oldBooks?: boolean;
   /** The share of what the client paid that came in rupees, 0–1 (2026-11-13). */

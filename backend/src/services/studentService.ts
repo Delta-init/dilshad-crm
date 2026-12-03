@@ -1130,7 +1130,7 @@ export class StudentService {
     if (viewer) {
       const { CommissionSale } = await import("../models/CommissionSale.js");
       const { commissionScope, canSeeLine, earnedShareBetween, waitingShareOf, partOf, rupeeShareOf, splitByCurrency } = await import("./commissionService.js");
-      const sales = await CommissionSale.find({ student: { $in: all.map((e) => e.id) } }).select("student saleDate state lines paidShare owedShare collections").lean();
+      const sales = await CommissionSale.find({ student: { $in: all.map((e) => e.id) } }).select("student saleDate state lines paidShare owedShare collections plan").lean();
       const saleOf = new Map(sales.map((s) => [String(s.student), s]));
       const scope = await commissionScope(viewer as Parameters<typeof commissionScope>[0]);
       for (const e of all) {
