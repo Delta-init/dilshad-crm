@@ -70,7 +70,11 @@ export function isSuperAdmin(role?: IRole | null): boolean {
 }
 
 /** `…Inr`: the course's rupee amounts in Root's plan (2026-11-13); absent here when this CRM works the sale out itself. */
-export type Plan = { sales: number; tl: number; sm: number; creditUsd: number; salesInr?: number; tlInr?: number; smInr?: number };
+export type Plan = {
+  sales: number; tl: number; sm: number; creditUsd: number; salesInr?: number; tlInr?: number; smInr?: number;
+  /** The course pays on part payments (Root's plan, 2026-12-03): each payment earns its share as it comes in. Absent: paid in full first. */
+  partPays?: boolean;
+};
 
 const amount = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0);
 
@@ -79,7 +83,10 @@ export function planOf(course?: { commission?: Partial<Plan> | null } | null): P
   const c = course?.commission;
   // The rupee amounts where the row has any (a held sale's own plan, 2026-11-13): it settles at those it was held at.
   const inr = { salesInr: amount(c?.salesInr), tlInr: amount(c?.tlInr), smInr: amount(c?.smInr) };
-  return { sales: amount(c?.sales), tl: amount(c?.tl), sm: amount(c?.sm), creditUsd: amount(c?.creditUsd), ...(inr.salesInr + inr.tlInr + inr.smInr > 0 ? inr : {}) };
+  return {
+    sales: amount(c?.sales), tl: amount(c?.tl), sm: amount(c?.sm), creditUsd: amount(c?.creditUsd), ...(inr.salesInr + inr.tlInr + inr.smInr > 0 ? inr : {}),
+    ...(c?.partPays === true ? { partPays: true } : {}),
+  };
 }
 
 export const idOf = (v: unknown): string => {
@@ -116,6 +123,8 @@ type ShareSale = {
   paidShare?: number | null;
   owedShare?: number | null;
   collections?: { paidAt: Date; share: number; inr?: boolean }[] | null;
+  /** The plan row the sale was decided at: `partPays` is what makes its part payments earn (2026-12-03). */
+  plan?: { partPays?: boolean } | null;
 };
 
 /*
@@ -183,17 +192,29 @@ export function paidInFullAt(sale: ShareSale): Date | null {
   return new Date(Math.max(...list.map((c) => new Date(c.paidAt).getTime())));
 }
 
-/** The share of a sale's commission earned between two instants: all of it in the month it was paid in full, else none. */
+/*
+ * A course that pays on part payments (the user, 2026-12-03: "for the AI Academy course a partial payment gets
+ * commission also" — a switch on the course's row in Root's plan, kept on the sale when it is decided): each payment
+ * earns its share of the commission in the month it comes in, and only the share the client still owes waits. Every
+ * other sale stays paid in full first. A switch turned later leaves sales already decided as they were.
+ */
+export const partPaysOf = (sale: ShareSale): boolean => sale.plan?.partPays === true;
+
+/**
+ * The share of a sale's commission earned between two instants: all of it in the month it was paid in full, else none
+ * — or, on a course that pays on part payments, the share of the fee received in them.
+ */
 export function earnedShareBetween(sale: ShareSale, from: Date, to: Date): number {
+  if (partPaysOf(sale)) return shareBetween(sale, from, to);
   const at = paidInFullAt(sale);
   return at && at >= from && at <= to ? 1 : 0;
 }
 
-/** Earned so far: all of it once paid in full, none before. */
-export const earnedShareOf = (sale: ShareSale): number => (owedShareOf(sale) > 0 ? 0 : 1);
+/** Earned so far: all of it once paid in full, none before — the share received, on a course that pays on part payments. */
+export const earnedShareOf = (sale: ShareSale): number => (partPaysOf(sale) ? shareOf(sale) : owedShareOf(sale) > 0 ? 0 : 1);
 
-/** What still waits for the full payment: all of it while the client owes. */
-export const waitingShareOf = (sale: ShareSale): number => (owedShareOf(sale) > 0 ? 1 : 0);
+/** What still waits: all of it while the client owes — only the share still owed, on a course that pays on part payments. */
+export const waitingShareOf = (sale: ShareSale): number => (partPaysOf(sale) ? owedShareOf(sale) : owedShareOf(sale) > 0 ? 1 : 0);
 
 
 // ─── Settings ─────────────────────────────────────────────────────────────────
@@ -1014,6 +1035,8 @@ export class CommissionService {
       monthShare: shareBetween(s, from, to),
       /** When the client finished paying — the commission is earned then; null while they owe. */
       paidInFullAt: paidInFullAt(s),
+      /** The course pays on part payments (2026-12-03): each payment earned its share; the balance is what is still owed. */
+      partPays: partPaysOf(s),
       /** From finance's old books (2026-11-25) — no enrolment here. */
       oldBooks: s.oldBooks === true,
       /** The share of what the client paid that came in rupees (2026-11-13) — earned at the lines' rupee amounts. */

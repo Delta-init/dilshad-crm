@@ -265,7 +265,7 @@ function SaleRow({ sale: s, index }: { sale: CommissionSale; index: number }) {
                   </span>
                 )}
                 {(l.balance ?? 0) > 0 && (
-                  <span className="tabular-nums text-amber-600 dark:text-amber-400">+{aed(l.balance ?? 0)} waiting for full payment</span>
+                  <span className="tabular-nums text-amber-600 dark:text-amber-400">+{aed(l.balance ?? 0)} {s.partPays ? "on the balance still to come" : "waiting for full payment"}</span>
                 )}
               </span>
             ))}

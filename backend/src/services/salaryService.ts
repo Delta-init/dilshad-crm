@@ -110,7 +110,7 @@ async function monthFacts(month: string, activeTeams: TeamLite[]): Promise<Fact[
     state: { $ne: "reversed" },
     $or: [{ month }, { collections: { $elemMatch: { paidAt: { $gte: from, $lte: to } } } }],
   })
-    .select("student closer team state lines fee saleDate month paidShare owedShare collections")
+    .select("student closer team state lines fee saleDate month paidShare owedShare collections plan")
     .lean();
   if (!sales.length) return [];
   const ids = sales.map((s) => s.student);
