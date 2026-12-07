@@ -1,0 +1,119 @@
+import { Types } from "mongoose";
+import { WhatsAppChatLabel, WhatsAppLabel } from "../../models/WhatsAppLabel.js";
+import { WhatsAppMessage } from "../../models/WhatsAppMessage.js";
+import { emitToUser } from "../../socket.js";
+import { socketOf, WhatsAppError } from "./service.js";
+
+/* ────────────────────────────────────────────────────────────────────────────
+   WhatsApp Business labels (2026-12-07) — models/WhatsAppLabel.ts.
+
+   WhatsApp tells a linked device its labels and the chats they are on as they
+   change ("labels.edit", "labels.association"); the ones made before the link
+   come with the account's settings when it is linked, or when they are asked
+   for again (syncLabels). Ordinary WhatsApp has no labels.
+──────────────────────────────────────────────────────────────────────────── */
+
+const oid = (id: string) => new Types.ObjectId(id);
+const digits = (v: string) => v.replace(/\D/g, "");
+/** The CRM's chat of a WhatsApp chat id, where it is a number's; "" for a private (@lid) one or a group. */
+const chatOfJid = (jid: string) => (/@s\.whatsapp\.net$/.test(jid) ? digits(jid.split("@")[0]!.split(":")[0]!) : "");
+
+export type LabelIn = { id?: string | null; name?: string | null; color?: number | null; deleted?: boolean | null };
+
+/** A label as WhatsApp just told it: made, renamed, recoloured or deleted (its chats let go of it then). */
+export async function keepLabel(ownerId: string, label: LabelIn): Promise<boolean> {
+  const labelId = String(label.id ?? "").trim();
+  if (!labelId || !Types.ObjectId.isValid(ownerId)) return false;
+  const deleted = label.deleted === true;
+  const set: Record<string, unknown> = { deleted };
+  if (typeof label.name === "string") set.name = label.name.trim().slice(0, 100);
+  if (typeof label.color === "number" && Number.isFinite(label.color)) set.color = Math.max(0, Math.min(19, Math.round(label.color)));
+  await WhatsAppLabel.updateOne({ owner: oid(ownerId), labelId }, { $set: set }, { upsert: true });
+  if (deleted) await WhatsAppChatLabel.deleteMany({ owner: oid(ownerId), labelId });
+  emitToUser(ownerId, "whatsapp_update", { chat: "" });
+  return true;
+}
+
+/** A label put on a chat, or taken off it, as WhatsApp just told it. Labels on single messages are not kept. */
+export async function keepChatLabel(ownerId: string, a: { type?: string; chatId?: string; labelId?: string }, how: "add" | "remove"): Promise<boolean> {
+  const jid = String(a.chatId ?? ""); const labelId = String(a.labelId ?? "").trim();
+  if (a.type !== "label_jid" || !jid || !labelId || /@g\.us$|@broadcast$|@newsletter$/.test(jid) || !Types.ObjectId.isValid(ownerId)) return false;
+  const owner = oid(ownerId);
+  if (how === "remove") {
+    await WhatsAppChatLabel.deleteMany({ owner, jid, labelId });
+  } else {
+    // The CRM's chat: the number's own, else the one a kept message of that private id is in.
+    const chat = chatOfJid(jid) || (await WhatsAppMessage.findOne({ owner, jid }).select("chat").lean<{ chat?: string } | null>())?.chat || "";
+    await WhatsAppChatLabel.updateOne({ owner, jid, labelId }, { $set: { chat }, $setOnInsert: { at: new Date() } }, { upsert: true });
+    // A label first heard of through a chat: there, nameless, until WhatsApp names it.
+    await WhatsAppLabel.updateOne({ owner, labelId }, { $setOnInsert: { name: "", color: 0, deleted: false } }, { upsert: true });
+  }
+  emitToUser(ownerId, "whatsapp_update", { chat: chatOfJid(jid) });
+  return true;
+}
+
+export type LabelView = { id: string; name: string; color: number };
+/** The account's labels (not the deleted ones), by name. */
+export async function labelsOf(ownerId: string): Promise<LabelView[]> {
+  if (!Types.ObjectId.isValid(ownerId)) return [];
+  const docs = await WhatsAppLabel.find({ owner: oid(ownerId), deleted: { $ne: true } }).lean();
+  return docs.map((d) => ({ id: d.labelId, name: d.name || `Label ${d.labelId}`, color: d.color ?? 0 }))
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+}
+
+/** Which labels each chat carries: asked by the CRM's chat, or by WhatsApp's own id of it (a private-id chat). */
+export async function chatLabelsOf(ownerId: string): Promise<(chat: string, jid?: string) => string[]> {
+  if (!Types.ObjectId.isValid(ownerId)) return () => [];
+  const live = new Set((await WhatsAppLabel.find({ owner: oid(ownerId), deleted: { $ne: true } }).select("labelId").lean()).map((l) => l.labelId));
+  const by = new Map<string, Set<string>>();
+  for (const a of await WhatsAppChatLabel.find({ owner: oid(ownerId) }).select("jid chat labelId").lean()) {
+    if (!live.has(a.labelId)) continue;
+    for (const k of [a.chat && `c:${a.chat}`, `j:${a.jid}`]) if (k) (by.get(k) ?? by.set(k, new Set()).get(k)!).add(a.labelId);
+  }
+  return (chat, jid) => [...new Set([...(by.get(`c:${chat}`) ?? []), ...(jid ? by.get(`j:${jid}`) ?? [] : [])])];
+}
+
+/**
+ * A label put on a chat (or taken off) from the CRM: done on WhatsApp itself — so on the phone too — then kept here.
+ * The chat is named to WhatsApp as its last message was.
+ */
+export async function setChatLabel(ownerId: string, chat: string, labelId: string, on: boolean): Promise<void> {
+  const sock = socketOf(ownerId);
+  if (!sock) throw new WhatsAppError("Your WhatsApp isn't linked right now — link it and try again", 409);
+  const label = await WhatsAppLabel.findOne({ owner: oid(ownerId), labelId, deleted: { $ne: true } }).lean();
+  if (!label) throw new WhatsAppError("No such label on this WhatsApp", 404);
+  const last = await WhatsAppMessage.findOne({ owner: oid(ownerId), chat }).sort({ at: -1, _id: -1 }).select("jid").lean<{ jid?: string } | null>();
+  const jid = last?.jid || (/^\d{9,15}$/.test(chat) ? `${chat}@s.whatsapp.net` : "");
+  if (!jid) throw new WhatsAppError("No such chat", 404);
+  try {
+    if (on) await sock.addChatLabel(jid, labelId); else await sock.removeChatLabel(jid, labelId);
+  } catch (err) {
+    throw new WhatsAppError(`WhatsApp didn't take the label: ${err instanceof Error ? err.message : String(err)}`, 502);
+  }
+  await keepChatLabel(ownerId, { type: "label_jid", chatId: jid, labelId }, on ? "add" : "remove");
+  if (on) await WhatsAppChatLabel.updateOne({ owner: oid(ownerId), jid, labelId }, { $set: { chat } });
+}
+
+const syncing = new Set<string>();
+/**
+ * The labels made before this was built (or before the link): the account's settings are asked of WhatsApp again from
+ * the start, which tells every label and the chats it is on — as it does when a phone is first linked. On request only.
+ */
+export async function syncLabels(ownerId: string): Promise<{ labels: number; chats: number }> {
+  const sock = socketOf(ownerId);
+  if (!sock) throw new WhatsAppError("Your WhatsApp isn't linked right now — link it and try again", 409);
+  if (syncing.has(ownerId)) throw new WhatsAppError("Already loading the labels — a moment", 409);
+  syncing.add(ownerId);
+  try {
+    const names = ["regular", "regular_high", "regular_low"] as const;
+    // Read from the beginning, not from where the link has got to.
+    await sock.authState.keys.set({ "app-state-sync-version": Object.fromEntries(names.map((n) => [n, null])) } as never);
+    await sock.resyncAppState(names, true);
+  } catch (err) {
+    throw new WhatsAppError(`WhatsApp didn't send the labels: ${err instanceof Error ? err.message : String(err)}`, 502);
+  } finally { syncing.delete(ownerId); }
+  // The events land a moment after the read.
+  await new Promise((r) => setTimeout(r, 1500));
+  const owner = oid(ownerId);
+  return { labels: await WhatsAppLabel.countDocuments({ owner, deleted: { $ne: true } }), chats: (await WhatsAppChatLabel.distinct("jid", { owner })).length };
+}

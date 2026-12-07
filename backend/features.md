@@ -1030,3 +1030,11 @@ the status at once through `LeadService.updateLeadStatus` in the holder's name â
 assigned, pending_response, followup, callback, not_connected, cnc, mia), never a student. Once per message
 (`whatsapp_status_hits`). The lead's log says it was automatic and which words did it; the holder gets a notification.
 Off by default; a screen that sends no `statusRules` leaves them as they were.
+
+## WhatsApp Business labels (2026-12-07)
+Each linked WhatsApp Business account's labels (`whatsapp_labels`) and the chats they are on (`whatsapp_chat_labels`),
+kept from WhatsApp's `labels.edit` / `labels.association` events (`services/whatsapp/labels.ts`). `GET /whatsapp/chats`
+answers the account's `labels` and each chat's label ids. `POST /whatsapp/labels/set { chat, labelId, on }` puts a label
+on a chat or takes it off **on WhatsApp itself** (own linked WhatsApp only); `POST /whatsapp/labels/sync` asks WhatsApp
+for the account's settings again from the start, for labels made before the CRM listened â€” on request only, never by
+itself. Labels on groups and on single messages are not kept. Not tried against a real account before the push.

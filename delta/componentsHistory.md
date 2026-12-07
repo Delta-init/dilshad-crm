@@ -1326,3 +1326,5 @@ A new close starts "Bonus given?" at yes with the course's bonus, marked "From t
   counts), a step row under "Follow-up sent", and a "filter · n of the newest N chats · Clear" line.
 - 2026-12-07 `MessageEditors.tsx` — `StatusRulesEditor` (words → status, reason when Lost, "Try a message"); `matchRule`
   takes any rule with `keywords`. `TeamWhatsAppTab` shows it with a "Status rules" chip.
+- 2026-12-07 `components/whatsapp/ChatLabels.tsx` — `LabelChips`, `LabelPicker`, `labelColor`. `whatsapp/page.tsx`: chips on
+  each chat row, the picker in the chat header, labels as choices of `ChatFilterBar` (filter value `label:<id>`).
