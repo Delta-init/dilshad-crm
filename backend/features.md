@@ -1016,3 +1016,8 @@ at Start; older rows filled the first time the list is opened), 25/50/100/200 a 
 - Hidden from everyone but a Super Admin in `/chats`, `/messages`, `/unread`, the lead page, forward and react
   (`notDeleted(req)`); a Super Admin sees it marked with who and when, and `POST /whatsapp/messages/:id/restore` puts it
   back. Automatic follow-ups still count it (it was said). Emits `whatsapp_update`.
+
+## WhatsApp: chat list filters (2026-12-07)
+`GET /whatsapp/chats` also answers, per chat, `firstReply` (the first reply went) and `followups` (which follow-up steps
+went) — sent by hand from the saved messages (`saved`) or automatically (`auto`; an old automatic one with no kind is a
+follow-up). Only our own messages count; deleted ones only for a Super Admin.

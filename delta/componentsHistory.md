@@ -1322,3 +1322,5 @@ A new close starts "Bonus given?" at yes with the course's bonus, marked "From t
   `Sidebar` also refreshes on `whatsapp_update`. `SavedMessagesButton` / forward toasts say "Sending…".
 - 2026-12-07 `waUi.tsx` — `MessageActions` gains `onDelete` / `onRestore`: `DeleteButton` (bin + confirm popover),
   `DeletedLine` ("Deleted by X · time" + Restore) and a faded, dashed bubble for a deleted message.
+- 2026-12-07 `whatsapp/page.tsx` — `CHAT_FILTERS` + `ChatFilterBar` (a filter button beside the search, choices with
+  counts), a step row under "Follow-up sent", and a "filter · n of the newest N chats · Clear" line.

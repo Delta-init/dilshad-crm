@@ -320,7 +320,10 @@ router.get("/chats", checkPermission("whatsapp", "view"), async (req: Authentica
     if (!owner) return;
     // A WhatsApp more than one person uses: more chats read, then only the viewer's kept (holders.ts).
     const shared = (await tellees(owner)).length > 1;
-    const all = await WhatsAppMessage.aggregate<{ _id: string; last: MessageDoc & { phone?: string; key?: string; lead?: Types.ObjectId | null }; count: number; unread: number; name: string }>([
+    // What went in the chat, for the list's filters (2026-12-07): the first reply, and which follow-up steps — sent by
+    // hand from the saved messages (`saved`) or by themselves (`auto`; an old automatic one has no kind: a follow-up).
+    const out = (cond: unknown) => ({ $and: [{ $eq: ["$direction", "out"] }, cond] });
+    const all = await WhatsAppMessage.aggregate<{ _id: string; last: MessageDoc & { phone?: string; key?: string; lead?: Types.ObjectId | null }; count: number; unread: number; name: string; firstReply: number; followups: (number | null)[] }>([
       { $match: { owner: new Types.ObjectId(owner), ...notDeleted(req) } },
       // Newest first; two in one second by the order they came in.
       { $sort: { at: -1, _id: -1 } },
@@ -328,6 +331,9 @@ router.get("/chats", checkPermission("whatsapp", "view"), async (req: Authentica
         _id: "$chat", last: { $first: "$$ROOT" }, count: { $sum: 1 },
         unread: { $sum: { $cond: [{ $and: [{ $eq: ["$direction", "in"] }, { $eq: ["$read", false] }] }, 1, 0] } },
         name: { $max: { $cond: [{ $eq: ["$direction", "in"] }, "$senderName", ""] } },
+        firstReply: { $max: { $cond: [out({ $or: [{ $eq: ["$auto.kind", "first_reply"] }, { $eq: ["$saved.kind", "first_reply"] }] }), 1, 0] } },
+        followups: { $addToSet: { $cond: [out({ $eq: ["$saved.kind", "followup"] }), "$saved.step",
+          { $cond: [out({ $and: [{ $gt: ["$auto.step", 0] }, { $not: [{ $in: ["$auto.kind", ["first_reply", "keyword"]] }] }] }), "$auto.step", null] }] } },
       } },
       { $sort: { "last.at": -1 } },
       { $limit: shared ? 1500 : 300 },
@@ -352,6 +358,9 @@ router.get("/chats", checkPermission("whatsapp", "view"), async (req: Authentica
           lead,
           last: { body: r.last.body ?? "", at: r.last.at, direction: r.last.direction, media: r.last.media?.type ?? null },
           unread: r.unread, count: r.count,
+          // For the filters: did the first reply go, and which follow-up steps.
+          firstReply: r.firstReply > 0,
+          followups: r.followups.filter((s): s is number => typeof s === "number" && s > 0).sort((a, b) => a - b),
           // A student — marked so, or enrolled: no automatic messages (2026-10-30).
           student: students.get(r.last.key ?? "") ?? null,
         };

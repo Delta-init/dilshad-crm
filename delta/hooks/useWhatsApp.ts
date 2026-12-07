@@ -39,6 +39,8 @@ export interface WALead { id: string; name: string; status: string; owner: strin
 export interface WAChat {
   chat: string; phone: string; name: string; whatsappName: string; lead: WALead | null;
   last: { body: string; at: string; direction: "in" | "out"; media: string | null }; unread: number; count: number;
+  /** For the list's filters (2026-12-07): the first reply went, and which follow-up steps went — by hand or automatic. */
+  firstReply?: boolean; followups?: number[];
   /** A student — marked so, or enrolled (2026-10-30): no automatic messages. */
   student?: "marked" | "enrolled" | null;
 }
