@@ -1067,3 +1067,9 @@ off does nothing; a label told again, or found while the phone's old labels are 
   and marks `revoked { by, byName, at }`. One deleted on the phone itself is marked "From their phone". The words and
   file stay in the database but reach only a Super Admin; everyone else gets "🚫 This message was deleted" (messages,
   chat list preview, media route, forward, react). A client deleting their own message changes nothing here.
+
+## WhatsApp labels from the CRM reach the phone (2026-12-07)
+A label put on (or taken off) a chat from the CRM is sent to WhatsApp under every address of the chat — its number's
+and its private id (LID), found from the kept message or the link's own mapping (`addressesOf` in labels.ts). It went
+under the last message's address only, and when the phone filed the chat under the other, the label showed in the CRM
+but not in the WhatsApp app. One address taken is enough; kept once here. Labels put on before this need re-adding.

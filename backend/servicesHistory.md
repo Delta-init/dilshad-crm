@@ -937,3 +937,4 @@ on the lead is marked done. `getUserLeadStats` also returns `meeting_done`.
 - 2026-12-07 `labels.ts` — `labelStatusToLead`, `setLabelStatus`; `followups.ts` — `movableLead`, `moveLeadAuto`, `LABEL_STATUSES`, `isLostReason`.
 - 2026-12-07 `services/whatsapp/service.ts` — `readUpTo`, `readFromPhone`, `markRevoked`, `revokeMessage`, `REVOKE_WINDOW_MS`;
   `applyAcks` keeps `ackAt`; `receive` handles our own REVOKE and reads a chat we answered. `labels.ts` — `chatsLabelledSince`.
+- 2026-12-07 `labels.ts` — `setChatLabel` sends under both addresses of the chat (`addressesOf`: number + LID); 502 only when WhatsApp takes none.

@@ -114,9 +114,30 @@ export async function chatsLabelledSince(ownerId: string, since: Date): Promise<
   return (chat, jid) => keys.has(`c:${chat}`) || (!!jid && keys.has(`j:${jid}`));
 }
 
+type Mapping = { getLIDForPN?: (pn: string) => Promise<string | null>; getPNForLID?: (lid: string) => Promise<string | null> };
+
+/**
+ * Every address WhatsApp may know a chat by: its number's, and its private id (LID). The phone files a chat under one
+ * of the two, and a label sent under the other lands on no chat there (2026-12-07: labels put on from the CRM did not
+ * show in the WhatsApp app).
+ */
+async function addressesOf(sock: NonNullable<ReturnType<typeof socketOf>>, chat: string, lastJid: string): Promise<string[]> {
+  const map = (sock as unknown as { signalRepository?: { lidMapping?: Mapping } }).signalRepository?.lidMapping;
+  const plain = (jid: string | null | undefined) => (jid ? jid.replace(/:\d+@/, "@") : "");   // no device part
+  const out = new Set<string>();
+  if (lastJid) out.add(lastJid);
+  let pn = /^\d{9,15}$/.test(chat) ? `${chat}@s.whatsapp.net` : /@s\.whatsapp\.net$/.test(lastJid) ? lastJid : "";
+  let lid = /@lid$/.test(lastJid) ? lastJid : "";
+  if (!pn && lid) pn = plain(await map?.getPNForLID?.(lid).catch(() => null));
+  if (!lid && pn) lid = plain(await map?.getLIDForPN?.(pn).catch(() => null));
+  if (pn) out.add(pn);
+  if (lid) out.add(lid);
+  return [...out];
+}
+
 /**
  * A label put on a chat (or taken off) from the CRM: done on WhatsApp itself — so on the phone too — then kept here.
- * The chat is named to WhatsApp as its last message was.
+ * It goes under every address of the chat (addressesOf); enough that WhatsApp takes one.
  */
 export async function setChatLabel(ownerId: string, chat: string, labelId: string, on: boolean): Promise<void> {
   const sock = socketOf(ownerId);
@@ -124,15 +145,25 @@ export async function setChatLabel(ownerId: string, chat: string, labelId: strin
   const label = await WhatsAppLabel.findOne({ owner: oid(ownerId), labelId, deleted: { $ne: true } }).lean();
   if (!label) throw new WhatsAppError("No such label on this WhatsApp", 404);
   const last = await WhatsAppMessage.findOne({ owner: oid(ownerId), chat }).sort({ at: -1, _id: -1 }).select("jid").lean<{ jid?: string } | null>();
-  const jid = last?.jid || (/^\d{9,15}$/.test(chat) ? `${chat}@s.whatsapp.net` : "");
-  if (!jid) throw new WhatsAppError("No such chat", 404);
-  try {
-    if (on) await sock.addChatLabel(jid, labelId); else await sock.removeChatLabel(jid, labelId);
-  } catch (err) {
-    throw new WhatsAppError(`WhatsApp didn't take the label: ${err instanceof Error ? err.message : String(err)}`, 502);
+  const jids = await addressesOf(sock, chat, last?.jid ?? "");
+  if (!jids.length) throw new WhatsAppError("No such chat", 404);
+  const taken: string[] = []; let why = "";
+  for (const jid of jids) {
+    try {
+      if (on) await sock.addChatLabel(jid, labelId); else await sock.removeChatLabel(jid, labelId);
+      taken.push(jid);
+    } catch (err) { why = err instanceof Error ? err.message : String(err); }
   }
-  await keepChatLabel(ownerId, { type: "label_jid", chatId: jid, labelId }, on ? "add" : "remove");
-  if (on) await WhatsAppChatLabel.updateOne({ owner: oid(ownerId), jid, labelId }, { $set: { chat } });
+  if (!taken.length) throw new WhatsAppError(`WhatsApp didn't take the label: ${why}`, 502);
+  if (!on) {
+    // Off under every address it may have been kept by.
+    await WhatsAppChatLabel.deleteMany({ owner: oid(ownerId), labelId, $or: [{ jid: { $in: jids } }, { chat }] });
+    emitToUser(ownerId, "whatsapp_update", { chat });
+    return;
+  }
+  // Kept once, under the first address WhatsApp took (the lead's status moves once).
+  await keepChatLabel(ownerId, { type: "label_jid", chatId: taken[0]!, labelId }, "add");
+  await WhatsAppChatLabel.updateOne({ owner: oid(ownerId), jid: taken[0]!, labelId }, { $set: { chat } });
 }
 
 const syncing = new Set<string>();
