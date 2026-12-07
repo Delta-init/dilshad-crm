@@ -103,6 +103,17 @@ export async function chatLabelsOf(ownerId: string): Promise<(chat: string, jid?
   return (chat, jid) => [...new Set([...(by.get(`c:${chat}`) ?? []), ...(jid ? by.get(`j:${jid}`) ?? [] : [])])];
 }
 
+/** The chats a label was put on since a moment (the chat list's "Label changed today"). */
+export async function chatsLabelledSince(ownerId: string, since: Date): Promise<(chat: string, jid?: string) => boolean> {
+  if (!Types.ObjectId.isValid(ownerId)) return () => false;
+  const keys = new Set<string>();
+  for (const a of await WhatsAppChatLabel.find({ owner: oid(ownerId), at: { $gte: since } }).select("jid chat").lean()) {
+    if (a.chat) keys.add(`c:${a.chat}`);
+    keys.add(`j:${a.jid}`);
+  }
+  return (chat, jid) => keys.has(`c:${chat}`) || (!!jid && keys.has(`j:${jid}`));
+}
+
 /**
  * A label put on a chat (or taken off) from the CRM: done on WhatsApp itself — so on the phone too — then kept here.
  * The chat is named to WhatsApp as its last message was.

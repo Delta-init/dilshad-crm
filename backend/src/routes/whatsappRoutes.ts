@@ -24,10 +24,10 @@ import {
   allTeamWa, FollowupError, leadFollowup, listSavedMessages, saveTeamWa, sendSavedMessage, setLeadFollowupStopped, teamWa, teamWaOfPerson,
 } from "../services/whatsapp/followups.js";
 import {
-  connect, contactNames, disconnect, fetchOlder, fetchOlderForAll, forwardMessage, LABEL, rememberLead, intlNumbers, leadsByKey, mediaPath, realMime, sendFile, sendReaction, sendText, status, toIntl, whatsappEnabled, WhatsAppError,
+  connect, contactNames, disconnect, fetchOlder, fetchOlderForAll, forwardMessage, LABEL, rememberLead, intlNumbers, leadsByKey, mediaPath, realMime, revokeMessage, sendFile, sendReaction, sendText, status, toIntl, whatsappEnabled, WhatsAppError,
 } from "../services/whatsapp/service.js";
 import { newBatch, pendingIn, queueFile, queueText, removeQueued, retryQueued } from "../services/whatsapp/outbox.js";
-import { chatLabelsOf, labelsOf, setChatLabel, setLabelStatus, syncLabels } from "../services/whatsapp/labels.js";
+import { chatLabelsOf, chatsLabelledSince, labelsOf, setChatLabel, setLabelStatus, syncLabels } from "../services/whatsapp/labels.js";
 import { emitToUser } from "../socket.js";
 import type { AuthenticatedRequest } from "../types/index.js";
 import { sendError, sendSuccess } from "../utils/response.js";
@@ -99,7 +99,12 @@ router.get("/media", async (req, res, next) => {
     if (Number(e) < Date.now() / 1000) { sendError(res, "This link has expired — reopen the chat", 410); return; }
     const want = Buffer.from(sign(`${m}.${e}.${u}`)), got = Buffer.from(s);
     if (want.length !== got.length || !timingSafeEqual(want, got)) { sendError(res, "Not found", 404); return; }
-    const doc = await WhatsAppMessage.findById(m).select("media").lean();
+    const doc = await WhatsAppMessage.findById(m).select("media revoked").lean();
+    // A file deleted for everyone: only a Super Admin still opens it (a link given before the delete stops working).
+    if (doc?.revoked) {
+      const who = await User.findById(u).select("role").populate("role", "roleName isSystemRole").lean<{ role?: { roleName?: string; isSystemRole?: boolean } | null } | null>();
+      if (!(who?.role?.isSystemRole && who.role.roleName === "Super Admin")) { sendError(res, "Not found", 404); return; }
+    }
     const path = doc?.media?.file ? mediaPath(doc.media.file) : "";
     if (!path || !existsSync(path)) { sendError(res, "Not found", 404); return; }
     serveFile(req, res, next, path, doc!.media!.mime, doc!.media!.fileName || doc!.media!.file.split("/").pop() || "file");
@@ -167,20 +172,27 @@ type MessageDoc = { _id: Types.ObjectId; direction: string; body?: string; at: D
   media?: { type: string; mime: string; fileName: string; size: number; file: string } | null; auto?: { kind?: string; step: number; of: number } | null;
   forwarded?: boolean; saved?: { kind?: string; step: number; title?: string } | null;
   ack?: number; reactions?: { from: string; emoji: string }[]; call?: { video?: boolean; status: string } | null;
-  deleted?: { byName?: string; at: Date } | null };
+  deleted?: { byName?: string; at: Date } | null; revoked?: { byName?: string; at: Date } | null;
+  ackAt?: { delivered?: Date | null; read?: Date | null } | null; history?: boolean };
+/** What everyone but a Super Admin is shown of a message deleted for everyone. */
+const REVOKED_BODY = "🚫 This message was deleted";
+const admin = (req: AuthenticatedRequest) => isSuperAdmin(req.user!.role ?? null);
 /**
  * Messages deleted from the CRM's chat (2026-12-07) are hidden from everyone but a Super Admin, who sees them marked.
  * `{ deleted: null }` matches a message with no such mark.
  */
 const notDeleted = (req: AuthenticatedRequest): Record<string, unknown> => (isSuperAdmin(req.user!.role ?? null) ? {} : { deleted: null });
-const shape = (m: MessageDoc, viewerId: string) => ({
+const shape = (m: MessageDoc, viewerId: string, superAdmin = false) => {
+ // Deleted for everyone: its words and file only for a Super Admin.
+ const gone = !!m.revoked && !superAdmin;
+ return {
   id: String(m._id),
   direction: m.direction,
-  body: m.body ?? "",
+  body: gone ? REVOKED_BODY : m.body ?? "",
   at: m.at,
   senderName: m.senderName ?? "",
   sentByName: m.sentByName ?? "",
-  media: m.media ? { type: m.media.type, mime: m.media.mime, fileName: m.media.fileName, size: m.media.size, url: m.media.file ? mediaUrl(String(m._id), viewerId) : "" } : null,
+  media: m.media && !gone ? { type: m.media.type, mime: m.media.mime, fileName: m.media.fileName, size: m.media.size, url: m.media.file ? mediaUrl(String(m._id), viewerId) : "" } : null,
   // Sent by the CRM on its own: an automatic follow-up, its step.
   auto: m.auto ? { kind: m.auto.kind ?? "followup", step: m.auto.step, of: m.auto.of } : null,
   // By a person: forwarded from another chat, or one of the saved messages (which).
@@ -193,7 +205,13 @@ const shape = (m: MessageDoc, viewerId: string) => ({
   call: m.call ? { video: m.call.video === true, status: m.call.status } : null,
   // Deleted from the CRM's chat — only a Super Admin is ever given one of these.
   deleted: m.deleted ? { byName: m.deleted.byName ?? "", at: m.deleted.at } : null,
-});
+  // Deleted for everyone on WhatsApp: by whom and when.
+  revoked: m.revoked ? { byName: m.revoked.byName ?? "", at: m.revoked.at } : null,
+  // For the message's info: when it was delivered and read (ours, from 2026-12-07), and whether it came with the past chats.
+  ackAt: m.direction === "out" && m.ackAt ? { delivered: m.ackAt.delivered ?? null, read: m.ackAt.read ?? null } : null,
+  history: m.history === true,
+ };
+};
 
 async function leadsBrief(ids: unknown[]) {
   const oids = [...new Set(ids.filter(Boolean).map(String))].filter(isId).map((i) => new Types.ObjectId(i));
@@ -363,6 +381,12 @@ router.get("/chats", checkPermission("whatsapp", "view"), async (req: Authentica
     const students = await studentKeys(rows.map((r) => r.last.key ?? ""));
     // WhatsApp Business labels (2026-12-07): the account's own, and which each chat carries.
     const labelsOn = await chatLabelsOf(owner);
+    const dayStart = new Date(`${new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Dubai" })}T00:00:00+04:00`);
+    const labelledToday = await chatsLabelledSince(owner, dayStart);
+    const leadIds = [...leads.values()].map((l) => new Types.ObjectId(l.id));
+    const idsOf = async (filter: Record<string, unknown>) => new Set(leadIds.length ? (await Lead.find({ _id: { $in: leadIds }, ...filter }).select("_id").lean()).map((l) => String(l._id)) : []);
+    const statusToday = await idsOf({ activityLogs: { $elemMatch: { action: "status_changed", createdAt: { $gte: dayStart } } } });
+    const leadToday = await idsOf({ createdAt: { $gte: dayStart } });
     sendSuccess(res, "Chats", {
       ownerId: owner,
       labels: await labelsOf(owner),
@@ -374,7 +398,12 @@ router.get("/chats", checkPermission("whatsapp", "view"), async (req: Authentica
           name: lead?.name || names.get(r.last.key ?? "") || r.name || (r.last.phone ? `+${r.last.phone}` : "Unknown"),
           whatsappName: names.get(r.last.key ?? "") || r.name || "",
           lead,
-          last: { body: r.last.body ?? "", at: r.last.at, direction: r.last.direction, media: r.last.media?.type ?? null },
+          last: r.last.revoked && !admin(req) ? { body: REVOKED_BODY, at: r.last.at, direction: r.last.direction, media: null }
+            : { body: r.last.body ?? "", at: r.last.at, direction: r.last.direction, media: r.last.media?.type ?? null },
+          // For the filters (2026-12-07), in Dubai days: a label put on today, the lead's status changed today, the lead made today.
+          labelToday: labelledToday(r._id, (r.last as { jid?: string }).jid),
+          statusToday: !!lead && statusToday.has(lead.id),
+          leadToday: !!lead && leadToday.has(lead.id),
           unread: r.unread, count: r.count,
           // For the filters: did the first reply go, and which follow-up steps.
           labels: labelsOn(r._id, (r.last as { jid?: string }).jid),
@@ -401,7 +430,7 @@ router.get("/messages", checkPermission("whatsapp", "view"), async (req: Authent
       ownerId: owner, chat,
       canSend: (owner === await phoneOf(req) || isSuperAdmin(req.user!.role ?? null)) && canWhatsApp(viewer(req), "create") && status(owner).status === "connected",
       // What went, then what still waits in the send queue (or didn't go) — theirs to see where they may send.
-      messages: [...docs.map((m) => shape(m, req.user!.userId)), ...(await pendingIn(owner, chat))],
+      messages: [...docs.map((m) => shape(m, req.user!.userId, admin(req))), ...(await pendingIn(owner, chat))],
     });
   } catch (err) { next(err); }
 });
@@ -543,8 +572,8 @@ router.post("/forward", checkPermission("whatsapp", "create"), async (req: Authe
     const chats = [...new Set((Array.isArray(req.body?.chats) ? req.body.chats : []).map((c: unknown) => str(c, 120)).filter(Boolean))] as string[];
     if (!isId(messageId) || !chats.length) { sendError(res, "messageId and at least one chat are required", 400); return; }
     if (chats.length > 10) { sendError(res, "Forward to up to 10 chats at a time", 400); return; }
-    const source = await WhatsAppMessage.findOne({ _id: messageId, ...notDeleted(req) }).select("owner body media call").lean();
-    if (!source) { sendError(res, "Message not found", 404); return; }
+    const source = await WhatsAppMessage.findOne({ _id: messageId, ...notDeleted(req) }).select("owner body media call revoked").lean();
+    if (!source || (source.revoked && !admin(req))) { sendError(res, "Message not found", 404); return; }
     const owners = await readableOwners(viewer(req));
     if (owners && !owners.has(String(source.owner))) { sendError(res, "Message not found", 404); return; }
     if (source.call) { sendError(res, "A call can't be forwarded", 400); return; }
@@ -688,7 +717,7 @@ router.post("/react", checkPermission("whatsapp", "create"), async (req: Authent
     const emoji = String(req.body?.emoji ?? "").trim();
     if (!isId(messageId)) { sendError(res, "messageId is required", 400); return; }
     if ([...emoji].length > 4) { sendError(res, "One emoji", 400); return; }
-    const doc = await WhatsAppMessage.findOne({ _id: messageId, deleted: null }).select("owner chat messageId jid direction call").lean();
+    const doc = await WhatsAppMessage.findOne({ _id: messageId, deleted: null, revoked: null }).select("owner chat messageId jid direction call").lean();
     if (!doc) { sendError(res, "Message not found", 404); return; }
     // From the WhatsApp the message is on: your own — a Super Admin, anyone's.
     const phone = isSuperAdmin(req.user!.role ?? null) ? String(doc.owner) : await phoneOf(req);
@@ -754,6 +783,26 @@ router.delete("/messages/:id", checkPermission("whatsapp", "create"), async (req
       { $set: { deleted: { by: new Types.ObjectId(req.user!.userId), byName: String(by?.name || by?.email || ""), at: new Date() }, read: true } });
     emitToUser(String(doc.owner), "whatsapp_update", { chat: doc.chat });
     sendSuccess(res, "Deleted from the CRM", { chat: doc.chat });
+  } catch (err) { fail(res, next, err); }
+});
+
+/**
+ * POST /whatsapp/messages/:id/revoke — one of ours deleted for everyone: on WhatsApp itself, so the client loses it. From
+ * the WhatsApp it was sent from, by whoever may write in that chat (a Super Admin: anyone's). Kept here, its words shown
+ * to a Super Admin only. It cannot be undone.
+ */
+router.post("/messages/:id/revoke", checkPermission("whatsapp", "create"), async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const id = str(req.params.id, 40);
+    if (!isId(id)) { sendError(res, "Message not found", 404); return; }
+    const doc = await WhatsAppMessage.findOne({ _id: id, ...notDeleted(req) }).select("owner chat messageId jid direction call at revoked").lean();
+    if (!doc) { sendError(res, "Message not found", 404); return; }
+    const phone = admin(req) ? String(doc.owner) : await phoneOf(req);
+    if (String(doc.owner) !== phone) { sendError(res, "It can be deleted only from the WhatsApp it was sent from", 403); return; }
+    if (!(await mayUseChat(req, res, phone, doc.chat))) return;
+    const u = await User.findById(req.user!.userId).select("name email").lean<{ name?: string; email?: string } | null>();
+    await revokeMessage(phone, doc, { id: req.user!.userId, name: String(u?.name || u?.email || "") });
+    sendSuccess(res, "Deleted for everyone", { chat: doc.chat });
   } catch (err) { fail(res, next, err); }
 });
 
@@ -945,7 +994,7 @@ router.get("/lead/:leadId", checkPermission("whatsapp", "view"), checkPermission
     for (const m of docs) {
       const k = `${m.owner}|${m.chat}`;
       if (!threads.has(k)) threads.set(k, { ownerId: String(m.owner), ownerName: m.ownerName ?? "", chat: m.chat, phone: m.phone ?? "", messages: [] });
-      threads.get(k)!.messages.push(shape(m, v.userId));
+      threads.get(k)!.messages.push(shape(m, v.userId, admin(req)));
     }
     // A WhatsApp more than one person uses: its chat with this lead only for whose it is (holders.ts).
     for (const owner of new Set([...threads.values()].map((t) => t.ownerId))) {

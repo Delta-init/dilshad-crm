@@ -993,3 +993,12 @@ WhatsApp". Team leaders and the Sales Manager stay read only.
 ## WhatsApp labels → lead status (2026-12-07)
 In a chat's Labels list each label has a status picker ("No status", Lost · reason, Wrong Number, Call Back, Pending
 Response, Not Connected, CNC, MIA). A label with a status moves the lead to it when the label is put on their chat.
+
+## WhatsApp: several filters, today filters, message info, delete for everyone (2026-12-07)
+- The chat filter ticks several at once: every ticked one must hold; several labels ticked = any of them. New ones:
+  Label changed today, Status changed today, Lead created today (Dubai days).
+- Each message has an info button: sent, delivered and read times (times kept from 2026-12-07; older ones say
+  "Yes (time not kept)"), who sent it, automatic / saved / forwarded, file, reactions.
+- Delete offers "Delete from the CRM" and, on one of ours within two days, "Delete for everyone" (asks once more; cannot
+  be undone). Others then see "This message was deleted"; a Super Admin still reads it, tagged "Deleted for everyone by X".
+- The unread count drops when the chat is answered or read on the phone.

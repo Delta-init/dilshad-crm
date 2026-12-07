@@ -4,11 +4,12 @@ import { Suspense, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { motion } from "framer-motion";
-import { ArrowLeft, History, Link2, ListFilter, Loader2, Maximize2, MessageCircle, Minimize2, Plus, Search, Smartphone, Unlink, UserPlus, Users, X } from "lucide-react";
+import { ArrowLeft, Check, History, Link2, ListFilter, Loader2, Maximize2, MessageCircle, Minimize2, Plus, Search, Smartphone, Unlink, UserPlus, Users, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
@@ -34,13 +35,16 @@ import { ForwardDialog, SavedMessagesButton } from "@/components/whatsapp/Forwar
 const fmtPhone = (p: string) => (p ? `+${p}` : "");
 /** The chat list's filters (2026-12-07) — by what is unread, who spoke last, and which saved messages went. */
 const CHAT_FILTERS = [
-  { id: "all", label: "All", test: (_c: WAChat) => true },
   { id: "unread", label: "Unread", test: (c: WAChat) => c.unread > 0 },
   { id: "waiting", label: "Waiting for us", test: (c: WAChat) => c.last.direction === "in" },
   { id: "noreply", label: "No reply from them", test: (c: WAChat) => c.last.direction === "out" },
   { id: "first", label: "First reply sent", test: (c: WAChat) => !!c.firstReply },
   { id: "followup", label: "Follow-up sent", test: (c: WAChat) => !!c.followups?.length },
   { id: "nofollowup", label: "No follow-up yet", test: (c: WAChat) => !c.followups?.length },
+  // In Dubai days (2026-12-07).
+  { id: "labeltoday", label: "Label changed today", test: (c: WAChat) => !!c.labelToday },
+  { id: "statustoday", label: "Status changed today", test: (c: WAChat) => !!c.statusToday },
+  { id: "leadtoday", label: "Lead created today", test: (c: WAChat) => !!c.leadToday },
 ] as const;
 /** One of those, or "label:<id>" — a WhatsApp Business label. */
 type ChatFilter = string;
@@ -164,25 +168,38 @@ function SharePanel({ owner, owners }: { owner: WAOwner; owners: WAOwner[] }) {
 }
 
 /** Leads you may link a chat to or message — by name or number, as you type. */
-/** The filter of the chat list: a button beside the search, its choices with how many chats each has. */
-function ChatFilterBar({ filter, onFilter, counts, labels }: { filter: ChatFilter; onFilter: (f: ChatFilter) => void; counts: number[]; labels: (WALabel & { count: number })[] }) {
-  const on = filter !== "all";
+/**
+ * The filter of the chat list (several at once since 2026-12-07): a button beside the search, its choices ticked on and
+ * off, each with how many chats it has. Every ticked one must hold; several labels ticked: any of them.
+ */
+function ChatFilterBar({ filters, onFilters, counts, labels }: { filters: ChatFilter[]; onFilters: (f: ChatFilter[]) => void; counts: number[]; labels: (WALabel & { count: number })[] }) {
+  const toggle = (id: string) => onFilters(filters.includes(id) ? filters.filter((f) => f !== id) : [...filters, id]);
+  const Row = ({ id, label, count }: { id: string; label: string; count: number }) => (
+    <button type="button" onClick={() => toggle(id)} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted">
+      <span className={cn("flex h-4 w-4 shrink-0 items-center justify-center rounded border", filters.includes(id) ? "border-primary bg-primary text-primary-foreground" : "border-border")}>
+        {filters.includes(id) && <Check className="h-3 w-3" />}
+      </span>
+      <span className="min-w-0 flex-1 truncate">{label}</span><span className="text-xs text-muted-foreground">{count}</span>
+    </button>
+  );
   return (
-    <Select value={filter} onValueChange={onFilter}>
-      <SelectTrigger aria-label="Filter chats" title="Filter chats"
-        className={cn("h-9 w-9 shrink-0 justify-center p-0 [&>svg:last-child]:hidden", on && "border-primary bg-primary/10 text-primary")}>
-        <ListFilter className="h-4 w-4" />
-      </SelectTrigger>
-      <SelectContent align="end">
-        {CHAT_FILTERS.map((f, i) => (
-          <SelectItem key={f.id} value={f.id}>{f.label} <span className="text-muted-foreground">({counts[i]})</span></SelectItem>
-        ))}
-        {labels.length > 0 && <p className="border-t px-2 pb-1 pt-2 text-[11px] font-medium text-muted-foreground">WhatsApp labels</p>}
-        {labels.map((l) => (
-          <SelectItem key={l.id} value={`label:${l.id}`}>{l.name} <span className="text-muted-foreground">({l.count})</span></SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button type="button" variant="outline" aria-label="Filter chats" title="Filter chats"
+          className={cn("relative h-9 w-9 shrink-0 p-0", filters.length > 0 && "border-primary bg-primary/10 text-primary")}>
+          <ListFilter className="h-4 w-4" />
+          {filters.length > 0 && <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold text-primary-foreground">{filters.length}</span>}
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="max-h-[70vh] w-64 overflow-y-auto p-1.5">
+        {CHAT_FILTERS.map((f, i) => <Row key={f.id} id={f.id} label={f.label} count={counts[i] ?? 0} />)}
+        {labels.length > 0 && <p className="mt-1 border-t px-2 pb-1 pt-2 text-[11px] font-medium text-muted-foreground">WhatsApp labels — any of the ticked</p>}
+        {labels.map((l) => <Row key={l.id} id={`label:${l.id}`} label={l.name} count={l.count} />)}
+        {filters.length > 0 && (
+          <div className="mt-1 border-t pt-1"><button type="button" onClick={() => onFilters([])} className="w-full rounded-md px-2 py-1.5 text-left text-xs text-primary hover:bg-muted">Clear all</button></div>
+        )}
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -248,7 +265,7 @@ function WhatsAppPage() {
     if (c) { setOwnerId(""); setChatId(c); }
   }, [params]);
   const [q, setQ] = useState("");
-  const [filter, setFilter] = useState<ChatFilter>("all");
+  const [filters, setFilters] = useState<ChatFilter[]>([]);
   const [fuStep, setFuStep] = useState(0);
   const [newNumber, setNewNumber] = useState<string | null>(null);
   const [draft, setDraft] = useState<WAChat | null>(null);          // a chat started from a lead, before its first message
@@ -357,14 +374,14 @@ function WhatsAppPage() {
   const found = needle ? chats.filter((c) => [c.name, c.whatsappName, c.phone, c.lead?.name].some((v) => String(v || "").toLowerCase().includes(needle))) : chats;
   // The filter, on top of the search; "Follow-up sent" can be narrowed to one step.
   const steps = Array.from(new Set(found.flatMap((c) => c.followups ?? []))).sort((a, b) => a - b);
-  const step = filter === "followup" && steps.includes(fuStep) ? fuStep : 0;
-  // A WhatsApp Business label as the filter ("label:<id>"); one that is gone: everything.
+  const step = filters.includes("followup") && steps.includes(fuStep) ? fuStep : 0;
+  // Every ticked filter must hold; of the WhatsApp Business labels ticked ("label:<id>"), any one. A label that is gone counts for nothing.
   const labels = chatsData?.labels ?? [];
-  const byLabel = filter.startsWith("label:") ? labels.find((l) => `label:${l.id}` === filter) : undefined;
-  const pass = byLabel ? (c: WAChat) => !!c.labels?.includes(byLabel.id) : (CHAT_FILTERS.find((f) => f.id === filter) ?? CHAT_FILTERS[0]).test;
-  const filterName = byLabel ? byLabel.name : (CHAT_FILTERS.find((f) => f.id === filter) ?? CHAT_FILTERS[0]).label;
-  const filtering = !!byLabel || CHAT_FILTERS.some((f) => f.id === filter && f.id !== "all");
-  const shown = found.filter((c) => pass(c) && (!step || !!c.followups?.includes(step)));
+  const tests = CHAT_FILTERS.filter((f) => filters.includes(f.id));
+  const byLabels = labels.filter((l) => filters.includes(`label:${l.id}`));
+  const filtering = tests.length > 0 || byLabels.length > 0;
+  const filterName = [...tests.map((f) => f.label), ...(byLabels.length ? [byLabels.map((l) => l.name).join(" or ")] : [])].join(" + ");
+  const shown = found.filter((c) => tests.every((f) => f.test(c)) && (!byLabels.length || byLabels.some((l) => c.labels?.includes(l.id))) && (!step || !!c.followups?.includes(step)));
   // Your own WhatsApp — or, for a Super Admin, the one being read (2026-12-07): the sends go from it.
   const asOther = !mine && !!st?.canShare && !!viewing;
   const canSend = (mine || asOther) && !!chatsData?.canSend;
@@ -429,7 +446,7 @@ function WhatsAppPage() {
                     <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
                     <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search name or number" className="h-9 pl-8" />
                   </div>
-                  <ChatFilterBar filter={filter} onFilter={setFilter} counts={CHAT_FILTERS.map((f) => found.filter(f.test).length)}
+                  <ChatFilterBar filters={filters} onFilters={setFilters} counts={CHAT_FILTERS.map((f) => found.filter(f.test).length)}
                     labels={labels.map((l) => ({ ...l, count: found.filter((c) => c.labels?.includes(l.id)).length }))} />
                   <Button variant="ghost" size="icon" className="h-9 w-9 shrink-0" onClick={toggleFull} title={full ? "Exit full screen" : "Full screen"} aria-label={full ? "Exit full screen" : "Full screen"}>
                     {full ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
@@ -464,7 +481,7 @@ function WhatsAppPage() {
                 )}
               </div>
               <div className="min-h-0 flex-1 overflow-y-auto">
-                {filter === "followup" && steps.length > 1 && (
+                {filters.includes("followup") && steps.length > 1 && (
                   <div className="flex flex-wrap items-center gap-1 border-b px-3 py-2 text-xs">
                     <span className="text-muted-foreground">Step</span>
                     {[0, ...steps].map((s) => (
@@ -478,7 +495,7 @@ function WhatsAppPage() {
                 {filtering && (
                   <p className="flex items-center justify-between border-b bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground">
                     <span><span className="font-medium text-foreground">{filterName}{step ? ` · step ${step}` : ""}</span> · {shown.length} of the newest {chats.length} chats</span>
-                    <button type="button" onClick={() => setFilter("all")} className="text-primary hover:underline">Clear</button>
+                    <button type="button" onClick={() => setFilters([])} className="shrink-0 text-primary hover:underline">Clear</button>
                   </p>
                 )}
                 {shown.length === 0 && <p className="p-6 text-center text-sm text-muted-foreground">{chats.length ? "No match" : mine && st.me.status !== "connected" ? "Link your WhatsApp to start" : "No chats yet"}</p>}
@@ -571,6 +588,8 @@ function WhatsAppPage() {
                     onRemove={canSend ? (m) => outbox.remove.mutate(m.outboxId!, { onError: (e) => toast.error(errMsg(e, "Couldn't remove it")) }) : undefined}
                     // Delete from the CRM's chat: whoever may write in it — and a Super Admin, in anyone's (who also sees the deleted ones, and can put one back).
                     onDelete={canSend || st.canShare ? (m) => del.remove.mutate(m.id, { onSuccess: () => toast.success("Deleted from the CRM — it stays on WhatsApp"), onError: (e) => toast.error(errMsg(e, "Couldn't delete it")) }) : undefined}
+                    // Delete for everyone — on WhatsApp itself: whoever writes in this chat.
+                    onRevoke={canSend ? (m) => del.revoke.mutate(m.id, { onSuccess: () => toast.success("Deleted for everyone"), onError: (e) => toast.error(errMsg(e, "Couldn't delete it for everyone")) }) : undefined}
                     onRestore={st.canShare ? (m) => del.restore.mutate(m.id, { onSuccess: () => toast.success("Restored"), onError: (e) => toast.error(errMsg(e, "Couldn't restore it")) }) : undefined} />
                   {canSend && asOther && (
                     <p className="border-t bg-amber-500/10 px-3 py-1.5 text-center text-xs font-medium text-amber-700 dark:text-amber-400">

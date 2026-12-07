@@ -1053,3 +1053,17 @@ When that label is **newly** put on a chat — on the phone or from the CRM — 
 there with the same guards as the status rules (still being worked, not a student; `movableLead` / `moveLeadAuto` in
 followups.ts, shared with `applyStatusRule`). One way only: a status changed in the CRM touches no label; taking a label
 off does nothing; a label told again, or found while the phone's old labels are being loaded (`syncLabels`), moves nobody.
+
+## WhatsApp: unread count, today filters, message info, delete for everyone (2026-12-07)
+- **Unread**: a reply written on the phone or from the CRM (not an automatic one) reads what they said before it
+  (`readUpTo`); the phone opening a chat reads it here (`chats.update` unreadCount 0 → `readFromPhone`); a message
+  WhatsApp catches up on after a reconnect that we already answered since comes in read.
+- **Today flags** on `GET /whatsapp/chats`, in Dubai days: `labelToday` (a label put on the chat today,
+  `chatsLabelledSince`), `statusToday` (the lead has a `status_changed` log today), `leadToday` (lead created today).
+- **Message info**: `ackAt.delivered` / `ackAt.read` kept the first time WhatsApp says so (`applyAcks`); messages
+  answer `ackAt`, `history`. Earlier messages have only the ticks.
+- **Delete for everyone**: `POST /whatsapp/messages/:id/revoke` (whatsapp create; the chat's own sender or a Super
+  Admin) — `revokeMessage` deletes one of ours on WhatsApp (within 48 h, 409 if done already, 502 if WhatsApp refuses)
+  and marks `revoked { by, byName, at }`. One deleted on the phone itself is marked "From their phone". The words and
+  file stay in the database but reach only a Super Admin; everyone else gets "🚫 This message was deleted" (messages,
+  chat list preview, media route, forward, react). A client deleting their own message changes nothing here.

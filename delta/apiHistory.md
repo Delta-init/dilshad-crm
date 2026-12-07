@@ -1571,3 +1571,5 @@ Removed: `useUpdateCallNotConnected`, `useUpdateCallCount` (the counts come from
 - 2026-12-07 `useWhatsApp.ts` — `setWhatsAppSendAs(ownerId)`: while set (by the WhatsApp page, for a Super Admin reading
   someone else's WhatsApp) the sending hooks add `ownerId`; cleared when the page leaves.
 - 2026-12-07 `useWhatsApp.ts` — `WALabel.status?` / `lostReason?`; `useWhatsAppLabels().map` → `POST /whatsapp/labels/map`.
+- 2026-12-07 `useWhatsApp.ts` — `WAMessage.revoked?` / `ackAt?` / `history?`; `WAChat.labelToday?` / `statusToday?` / `leadToday?`;
+  `useWhatsAppDeleteMessage().revoke` → `POST /whatsapp/messages/:id/revoke`.
