@@ -14,7 +14,7 @@ import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import { Composer, shortTime, Thread, WA_GREEN } from "@/components/whatsapp/waUi";
 import {
-  errMsg, useFetchOlderForAll, useFetchOlderMessages, useWhatsAppChatActions, useWhatsAppChats, useWhatsAppLeadOptions, useWhatsAppDeleteMessage, useWhatsAppLink, useWhatsAppMessages, useWhatsAppOutbox, useWhatsAppReact, useWhatsAppSend,
+  errMsg, setWhatsAppSendAs, useFetchOlderForAll, useFetchOlderMessages, useWhatsAppChatActions, useWhatsAppChats, useWhatsAppLeadOptions, useWhatsAppDeleteMessage, useWhatsAppLink, useWhatsAppMessages, useWhatsAppOutbox, useWhatsAppReact, useWhatsAppSend,
   useWhatsAppSharing, useWhatsAppStatus, type WAChat, type WALabel, type WALeadOption, type WAMessage, type WAOwner, type WAStatusAnswer,
 } from "@/hooks/useWhatsApp";
 import { RecentFollowups } from "@/components/whatsapp/RecentFollowups";
@@ -349,6 +349,10 @@ function WhatsAppPage() {
     });
   };
 
+  // The sending hooks go from that WhatsApp while a Super Admin has someone else's open; back to your own on leaving.
+  const sendAsId = !!st && !!st.canShare && !!viewing && viewing !== myPhone ? viewing : "";
+  useEffect(() => { setWhatsAppSendAs(sendAsId); return () => setWhatsAppSendAs(""); }, [sendAsId]);
+
   const needle = q.trim().toLowerCase();
   const found = needle ? chats.filter((c) => [c.name, c.whatsappName, c.phone, c.lead?.name].some((v) => String(v || "").toLowerCase().includes(needle))) : chats;
   // The filter, on top of the search; "Follow-up sent" can be narrowed to one step.
@@ -361,7 +365,10 @@ function WhatsAppPage() {
   const filterName = byLabel ? byLabel.name : (CHAT_FILTERS.find((f) => f.id === filter) ?? CHAT_FILTERS[0]).label;
   const filtering = !!byLabel || CHAT_FILTERS.some((f) => f.id === filter && f.id !== "all");
   const shown = found.filter((c) => pass(c) && (!step || !!c.followups?.includes(step)));
-  const canSend = mine && !!chatsData?.canSend;
+  // Your own WhatsApp — or, for a Super Admin, the one being read (2026-12-07): the sends go from it.
+  const asOther = !mine && !!st?.canShare && !!viewing;
+  const canSend = (mine || asOther) && !!chatsData?.canSend;
+  const viewingName = owners.find((o) => o.id === viewing)?.name || "their";
 
   // Not "Loading…" for ever when the server can't answer (restarting, a deploy half done): say so, and let them try again.
   if (isError && !st) {
@@ -565,10 +572,15 @@ function WhatsAppPage() {
                     // Delete from the CRM's chat: whoever may write in it — and a Super Admin, in anyone's (who also sees the deleted ones, and can put one back).
                     onDelete={canSend || st.canShare ? (m) => del.remove.mutate(m.id, { onSuccess: () => toast.success("Deleted from the CRM — it stays on WhatsApp"), onError: (e) => toast.error(errMsg(e, "Couldn't delete it")) }) : undefined}
                     onRestore={st.canShare ? (m) => del.restore.mutate(m.id, { onSuccess: () => toast.success("Restored"), onError: (e) => toast.error(errMsg(e, "Couldn't restore it")) }) : undefined} />
+                  {canSend && asOther && (
+                    <p className="border-t bg-amber-500/10 px-3 py-1.5 text-center text-xs font-medium text-amber-700 dark:text-amber-400">
+                      You are sending from {viewingName}&apos;s WhatsApp — the client sees it as from them.
+                    </p>
+                  )}
                   {canSend
                     ? <Composer onSendText={sendText} onSendFile={sendFile}
                         extra={<SavedMessagesButton chat={chat.chat} onSent={(c) => { if (c && c !== chatId) setChatId(c); }} />} />
-                    : <p className="border-t bg-muted/50 p-3 text-center text-xs text-muted-foreground">{mine ? "Link your WhatsApp to reply" : "Read only — they reply from their own WhatsApp"}</p>}
+                    : <p className="border-t bg-muted/50 p-3 text-center text-xs text-muted-foreground">{mine ? "Link your WhatsApp to reply" : asOther ? "Their WhatsApp isn't linked right now" : "Read only — they reply from their own WhatsApp"}</p>}
                 </>
               )}
             </div>
@@ -585,7 +597,7 @@ function WhatsAppPage() {
       {!full && <RecentFollowups />}
 
       <LinkLeadDialog open={linking} onOpenChange={setLinking} ownerId={viewing} chat={chat} />
-      <ForwardDialog message={forwarding} myId={myPhone} onClose={() => setForwarding(null)} />
+      <ForwardDialog message={forwarding} myId={asOther ? viewing : myPhone} onClose={() => setForwarding(null)} />
     </div>
   );
 }

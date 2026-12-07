@@ -1038,3 +1038,10 @@ answers the account's `labels` and each chat's label ids. `POST /whatsapp/labels
 on a chat or takes it off **on WhatsApp itself** (own linked WhatsApp only); `POST /whatsapp/labels/sync` asks WhatsApp
 for the account's settings again from the start, for labels made before the CRM listened — on request only, never by
 itself. Labels on groups and on single messages are not kept. Not tried against a real account before the push.
+
+## WhatsApp: a Super Admin sends from anyone's WhatsApp (2026-12-07)
+The sending routes (`/send`, `/send-file`, `/send-saved`, `/forward`, `/new-chat`, `/outbox/:id/retry|DELETE`,
+`/labels/set|sync`, `GET /saved-messages`) take `ownerId` — whose linked WhatsApp it goes from (`sendPhone`). Only a
+Super Admin may name one that isn't their own (anyone else: 403); the message is kept with the Super Admin as its sender
+(`sentBy`). `/react` goes from the WhatsApp the message is on. `canSend` in `/chats` and `/messages` is true for a Super
+Admin on any linked WhatsApp. A chat a Super Admin starts there is held by the WhatsApp's owner.

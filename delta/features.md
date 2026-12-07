@@ -984,3 +984,8 @@ status rules.
 ## WhatsApp Business labels (2026-12-07)
 Chats show their WhatsApp Business labels as coloured chips; the chat filter lists the labels with counts; an open
 chat has a "Labels" picker to tick a label on or off (it changes on the phone too) and "Load labels from the phone".
+
+## WhatsApp: a Super Admin sends from anyone's WhatsApp (2026-12-07)
+A Super Admin who picks another person on the WhatsApp page gets the message box there: text, files, saved messages,
+forward, reactions, retry/remove and labels go from that person's number, under a banner "You are sending from X's
+WhatsApp". Team leaders and the Sales Manager stay read only.

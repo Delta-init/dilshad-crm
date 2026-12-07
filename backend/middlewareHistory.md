@@ -661,3 +661,4 @@ too: no token check (that is the main namespace's), one screen per connection, a
 | Method | Route | Chain |
 |--------|-------|-------|
 | GET / POST | `/api/v1/students/:id/course-change` | `authenticate` → `checkAnyPermission(["enrolments","edit"], ["students","edit"])` → `getCourseChange` / `requestCourseChange` (the service allows `enrolments:edit` on one's own close, `students:edit` or Super Admin on any — 403 otherwise) |
+- 2026-12-07 WhatsApp sending routes: `ownerId` other than your own WhatsApp is honoured for a Super Admin only (`sendPhone` in `routes/whatsappRoutes.ts`), 403 for every other role.

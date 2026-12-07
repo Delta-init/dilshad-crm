@@ -58,6 +58,18 @@ function fail(res: Response, next: NextFunction, err: unknown) {
 
 /** The WhatsApp this person uses — their own, or the one shared with them. */
 const phoneOf = (req: AuthenticatedRequest) => phoneOwnerOf(req.user!.userId);
+/**
+ * The WhatsApp a send goes from: your own (or the one shared with you) — or, for a Super Admin, anyone's linked one,
+ * named as `ownerId` (2026-12-07: "a Super Admin sends from any WhatsApp"). Null: refused, and answered.
+ */
+async function sendPhone(req: AuthenticatedRequest, res: Response): Promise<string | null> {
+  const own = await phoneOf(req);
+  const asked = str(req.body?.ownerId ?? req.query?.ownerId, 40);
+  if (!asked || asked === own) return own;
+  if (!isSuperAdmin(req.user!.role ?? null)) { sendError(res, "Only a Super Admin sends from someone else's WhatsApp", 403); return null; }
+  if (!isId(asked) || !(await User.exists({ _id: asked }))) { sendError(res, "No such WhatsApp", 404); return null; }
+  return asked;
+}
 /** Who sends, when it isn't the phone's owner (someone it is shared with): named on the message. */
 async function senderOn(req: AuthenticatedRequest, phone: string) {
   if (phone === req.user!.userId) return undefined;
@@ -236,7 +248,9 @@ async function mayUseChat(req: AuthenticatedRequest, res: Response, owner: strin
 
 /** A chat started from the CRM (nothing on it before): kept as the sender's — theirs on a shared WhatsApp. */
 async function startedBy(req: AuthenticatedRequest, owner: string, chat: string, existed: boolean) {
-  if (!existed) await holdChat(owner, chat, req.user!.userId).catch(() => undefined);
+  // A Super Admin writing from someone else's WhatsApp starts the chat for its owner, not for themselves.
+  const user = owner === await phoneOf(req) ? req.user!.userId : owner;
+  if (!existed) await holdChat(owner, chat, user).catch(() => undefined);
 }
 
 /** On a WhatsApp more than one person uses, which of these chats the viewer sees — null: all of them. */
@@ -352,7 +366,7 @@ router.get("/chats", checkPermission("whatsapp", "view"), async (req: Authentica
     sendSuccess(res, "Chats", {
       ownerId: owner,
       labels: await labelsOf(owner),
-      canSend: owner === await phoneOf(req) && canWhatsApp(viewer(req), "create") && status(owner).status === "connected",
+      canSend: (owner === await phoneOf(req) || isSuperAdmin(req.user!.role ?? null)) && canWhatsApp(viewer(req), "create") && status(owner).status === "connected",
       chats: rows.map((r) => {
         const lead = leads.get(String(leadOf(r) ?? "")) ?? null;
         return {
@@ -385,7 +399,7 @@ router.get("/messages", checkPermission("whatsapp", "view"), async (req: Authent
     const docs = (await WhatsAppMessage.find({ owner: new Types.ObjectId(owner), chat, ...notDeleted(req) }).sort({ at: -1, _id: -1 }).limit(300).lean<MessageDoc[]>()).reverse();
     sendSuccess(res, "Messages", {
       ownerId: owner, chat,
-      canSend: owner === await phoneOf(req) && canWhatsApp(viewer(req), "create") && status(owner).status === "connected",
+      canSend: (owner === await phoneOf(req) || isSuperAdmin(req.user!.role ?? null)) && canWhatsApp(viewer(req), "create") && status(owner).status === "connected",
       // What went, then what still waits in the send queue (or didn't go) — theirs to see where they may send.
       messages: [...docs.map((m) => shape(m, req.user!.userId)), ...(await pendingIn(owner, chat))],
     });
@@ -472,7 +486,8 @@ router.post("/send", checkPermission("whatsapp", "create"), async (req: Authenti
   try {
     const chat = str(req.body?.chat, 120), text = String(req.body?.text ?? "").trim().slice(0, 4000);
     if (!chat || !text) { sendError(res, "chat and text are required", 400); return; }
-    const phone = await phoneOf(req);
+    const phone = await sendPhone(req, res);
+    if (!phone) return;
     const to = chat.includes("@") ? chat : toIntl(chat);
     if (!(await mayUseChat(req, res, phone, to, true))) return;
     const existed = await chatExists(phone, to);
@@ -490,7 +505,8 @@ router.post("/send-file", checkPermission("whatsapp", "create"), upload.single("
     const chat = str(req.body?.chat, 120), caption = String(req.body?.caption ?? "").trim().slice(0, 1000);
     const voice = String(req.body?.voice ?? "") === "1";
     if (!chat || !file) { sendError(res, "chat and file are required", 400); return; }
-    const phone = await phoneOf(req);
+    const phone = await sendPhone(req, res);
+    if (!phone) return;
     const to = chat.includes("@") ? chat : toIntl(chat);
     if (!(await mayUseChat(req, res, phone, to, true))) return;
     const existed = await chatExists(phone, to);
@@ -533,7 +549,8 @@ router.post("/forward", checkPermission("whatsapp", "create"), async (req: Authe
     if (owners && !owners.has(String(source.owner))) { sendError(res, "Message not found", 404); return; }
     if (source.call) { sendError(res, "A call can't be forwarded", 400); return; }
     const results: Array<{ chat: string; ok: boolean; error?: string; sentTo?: string }> = [];
-    const phone = await phoneOf(req);
+    const phone = await sendPhone(req, res);
+    if (!phone) return;
     const by = await senderOn(req, phone);
     for (const chat of chats) {
       try {
@@ -604,7 +621,8 @@ router.post("/new-chat", checkPermission("whatsapp", "create"), async (req: Auth
         lead = { id: String(known), name: String(l?.name ?? "").trim() };
       }
     }
-    const phone = await phoneOf(req);
+    const phone = await sendPhone(req, res);
+    if (!phone) return;
     if (!(await mayUseChat(req, res, phone, number, true))) return;
     const existed = await chatExists(phone, number);
     const saved = await sendText(phone, number, text, { by: await senderOn(req, phone) });
@@ -619,7 +637,12 @@ router.post("/new-chat", checkPermission("whatsapp", "create"), async (req: Auth
 /** GET /whatsapp/saved-messages — the first reply's parts and the follow-up steps, to pick one and send it now. */
 router.get("/saved-messages", checkPermission("whatsapp", "create"), async (req: AuthenticatedRequest, res, next) => {
   // Their team's (its own messages, else the Default — 2026-11-03).
-  try { sendSuccess(res, "Saved messages", await listSavedMessages(req.user!.userId)); } catch (err) { next(err); }
+  // A Super Admin writing from someone else's WhatsApp picks from that person's team's.
+  try {
+    const phone = await sendPhone(req, res);
+    if (!phone) return;
+    sendSuccess(res, "Saved messages", await listSavedMessages(phone === await phoneOf(req) ? req.user!.userId : phone));
+  } catch (err) { next(err); }
 });
 
 /** POST /whatsapp/send-saved { chat, id } — that saved message ("first_reply:all": the whole first reply), sent now from your WhatsApp ({name} filled in). */
@@ -627,12 +650,13 @@ router.post("/send-saved", checkPermission("whatsapp", "create"), async (req: Au
   try {
     const chat = str(req.body?.chat, 120), id = str(req.body?.id, 40);
     if (!chat || !/^(first_reply:(\d{1,2}|all)|followup:\d{1,2}|(saved|group):[a-f0-9]{24})$/.test(id)) { sendError(res, "chat and a saved message are required", 400); return; }
-    const phone = await phoneOf(req);
+    const phone = await sendPhone(req, res);
+    if (!phone) return;
     const to = chat.includes("@") ? chat : toIntl(chat);
     if (!(await mayUseChat(req, res, phone, to, true))) return;
     const existed = await chatExists(phone, to);
     // Its parts into the send queue, each after the pause the one before it asks for — the page is answered at once.
-    if (status(phone).status !== "connected") { sendError(res, "Your WhatsApp is not linked — link it on the WhatsApp page", 409); return; }
+    if (status(phone).status !== "connected") { sendError(res, "That WhatsApp is not linked — link it on the WhatsApp page", 409); return; }
     const batch = newBatch();
     let gap = 0;
     const result = await sendSavedMessage(phone, chat, id, undefined, await senderOn(req, phone), {
@@ -649,12 +673,12 @@ router.post("/send-saved", checkPermission("whatsapp", "create"), async (req: Au
 
 /** POST /whatsapp/outbox/:id/retry — one of yours that didn't go, queued again. */
 router.post("/outbox/:id/retry", checkPermission("whatsapp", "create"), async (req: AuthenticatedRequest, res, next) => {
-  try { sendSuccess(res, "Queued again", await retryQueued(String(req.params.id), await phoneOf(req))); } catch (err) { fail(res, next, err); }
+  try { const phone = await sendPhone(req, res); if (phone) sendSuccess(res, "Queued again", await retryQueued(String(req.params.id), phone)); } catch (err) { fail(res, next, err); }
 });
 
 /** DELETE /whatsapp/outbox/:id — one that waits or didn't go, taken out of the queue. */
 router.delete("/outbox/:id", checkPermission("whatsapp", "create"), async (req: AuthenticatedRequest, res, next) => {
-  try { sendSuccess(res, "Removed", await removeQueued(String(req.params.id), await phoneOf(req))); } catch (err) { fail(res, next, err); }
+  try { const phone = await sendPhone(req, res); if (phone) sendSuccess(res, "Removed", await removeQueued(String(req.params.id), phone)); } catch (err) { fail(res, next, err); }
 });
 
 /** POST /whatsapp/react { messageId, emoji } — your reaction on a message of a chat you may write in ("" takes it off). */
@@ -666,7 +690,8 @@ router.post("/react", checkPermission("whatsapp", "create"), async (req: Authent
     if ([...emoji].length > 4) { sendError(res, "One emoji", 400); return; }
     const doc = await WhatsAppMessage.findOne({ _id: messageId, deleted: null }).select("owner chat messageId jid direction call").lean();
     if (!doc) { sendError(res, "Message not found", 404); return; }
-    const phone = await phoneOf(req);
+    // From the WhatsApp the message is on: your own — a Super Admin, anyone's.
+    const phone = isSuperAdmin(req.user!.role ?? null) ? String(doc.owner) : await phoneOf(req);
     if (String(doc.owner) !== phone) { sendError(res, "You can react only from the WhatsApp the message is on", 403); return; }
     if (!(await mayUseChat(req, res, phone, doc.chat, true))) return;
     await sendReaction(phone, doc, emoji);
@@ -681,7 +706,8 @@ router.post("/labels/set", checkPermission("whatsapp", "create"), async (req: Au
   try {
     const chat = str(req.body?.chat, 120); const labelId = str(req.body?.labelId, 40);
     if (!chat || !labelId || typeof req.body?.on !== "boolean") { sendError(res, "chat, labelId and on are required", 400); return; }
-    const phone = await phoneOf(req);
+    const phone = await sendPhone(req, res);
+    if (!phone) return;
     if (!(await mayUseChat(req, res, phone, chat))) return;
     await setChatLabel(phone, chat, labelId, req.body.on);
     sendSuccess(res, req.body.on ? "Label added" : "Label removed", { chat });
@@ -690,7 +716,7 @@ router.post("/labels/set", checkPermission("whatsapp", "create"), async (req: Au
 
 /** POST /whatsapp/labels/sync — the labels already on your WhatsApp Business, asked of WhatsApp again. */
 router.post("/labels/sync", checkPermission("whatsapp", "create"), async (req: AuthenticatedRequest, res, next) => {
-  try { sendSuccess(res, "Labels loaded", await syncLabels(await phoneOf(req))); } catch (err) { fail(res, next, err); }
+  try { const phone = await sendPhone(req, res); if (phone) sendSuccess(res, "Labels loaded", await syncLabels(phone)); } catch (err) { fail(res, next, err); }
 });
 
 /* ── Delete from the CRM's chat (2026-12-07) ─────────────────────────────── */
