@@ -196,12 +196,20 @@ export function useWhatsAppSharing() {
  * on the page to load again held the message box for seconds after each message. A send the server never answers is
  * given up after a minute (a file after five).
  */
+/**
+ * Whose WhatsApp the sends below go from when it isn't your own (2026-12-07): a Super Admin reading someone else's
+ * WhatsApp writes from it. Set by the WhatsApp page while it shows that person's chats, cleared when it leaves.
+ */
+let sendAs = "";
+export const setWhatsAppSendAs = (ownerId: string) => { sendAs = ownerId; };
+const as = () => (sendAs ? { ownerId: sendAs } : {});
+
 export function useWhatsAppSend() {
   const refresh = useRefresh();
   const later = () => { void refresh(); };
   return {
     text: useMutation({
-      mutationFn: async (v: { chat: string; text: string }) => data<{ chat: string }>(await api.post("/whatsapp/send", v, { timeout: 60_000 })),
+      mutationFn: async (v: { chat: string; text: string }) => data<{ chat: string }>(await api.post("/whatsapp/send", { ...v, ...as() }, { timeout: 60_000 })),
       onSuccess: later,
     }),
     file: useMutation({
@@ -211,6 +219,7 @@ export function useWhatsAppSend() {
         form.append("caption", v.caption);
         form.append("file", v.file);
         if (v.voice) form.append("voice", "1");
+        if (sendAs) form.append("ownerId", sendAs);
         return data<{ chat: string }>(await api.post("/whatsapp/send-file", form, { headers: { "Content-Type": "multipart/form-data" }, timeout: 300_000 }));
       },
       onSuccess: later,
@@ -225,8 +234,8 @@ export function useWhatsAppOutbox() {
   const refresh = useRefresh();
   const later = () => { void refresh(); };
   return {
-    retry: useMutation({ mutationFn: async (id: string) => data<{ chat: string }>(await api.post(`/whatsapp/outbox/${id}/retry`)), onSettled: later }),
-    remove: useMutation({ mutationFn: async (id: string) => data<{ chat: string }>(await api.delete(`/whatsapp/outbox/${id}`)), onSettled: later }),
+    retry: useMutation({ mutationFn: async (id: string) => data<{ chat: string }>(await api.post(`/whatsapp/outbox/${id}/retry`, as())), onSettled: later }),
+    remove: useMutation({ mutationFn: async (id: string) => data<{ chat: string }>(await api.delete(`/whatsapp/outbox/${id}`, { params: as() })), onSettled: later }),
   };
 }
 
@@ -254,11 +263,11 @@ export function useWhatsAppLabels() {
   const refresh = useRefresh();
   return {
     set: useMutation({
-      mutationFn: async (v: { chat: string; labelId: string; on: boolean }) => data<{ chat: string }>(await api.post("/whatsapp/labels/set", v)),
+      mutationFn: async (v: { chat: string; labelId: string; on: boolean }) => data<{ chat: string }>(await api.post("/whatsapp/labels/set", { ...v, ...as() })),
       onSettled: () => { void refresh(); },
     }),
     sync: useMutation({
-      mutationFn: async () => data<{ labels: number; chats: number }>(await api.post("/whatsapp/labels/sync")),
+      mutationFn: async () => data<{ labels: number; chats: number }>(await api.post("/whatsapp/labels/sync", as())),
       onSettled: () => { void refresh(); },
     }),
   };
@@ -273,7 +282,7 @@ export function useWhatsAppForward() {
   const refresh = useRefresh();
   return useMutation({
     mutationFn: async (v: { messageId: string; chats: string[] }) =>
-      data<{ results: WAForwardResult[] }>(await api.post("/whatsapp/forward", v)),
+      data<{ results: WAForwardResult[] }>(await api.post("/whatsapp/forward", { ...v, ...as() })),
     onSuccess: refresh,
   });
 }
@@ -287,8 +296,8 @@ export interface WASavedMessage {
 }
 export function useWhatsAppSavedMessages(enabled: boolean) {
   return useQuery({
-    queryKey: ["whatsapp", "saved-messages"],
-    queryFn: async () => data<WASavedMessage[]>(await api.get("/whatsapp/saved-messages")),
+    queryKey: ["whatsapp", "saved-messages", sendAs],
+    queryFn: async () => data<WASavedMessage[]>(await api.get("/whatsapp/saved-messages", { params: as() })),
     enabled,
     staleTime: 30_000,
   });
@@ -296,7 +305,7 @@ export function useWhatsAppSavedMessages(enabled: boolean) {
 export function useWhatsAppSendSaved() {
   const refresh = useRefresh();
   return useMutation({
-    mutationFn: async (v: { chat: string; id: string }) => data<{ chat: string; parts: number }>(await api.post("/whatsapp/send-saved", v)),
+    mutationFn: async (v: { chat: string; id: string }) => data<{ chat: string; parts: number }>(await api.post("/whatsapp/send-saved", { ...v, ...as() })),
     onSuccess: refresh,
   });
 }
