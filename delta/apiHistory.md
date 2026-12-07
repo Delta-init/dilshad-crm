@@ -1559,3 +1559,6 @@ Removed: `useUpdateCallNotConnected`, `useUpdateCallCount` (the counts come from
 - `hooks/useWhatsAppCampaigns.ts` (new, key `["whatsapp-campaigns", …]`) — `useCampaigns` (every 20 s while one is
   sending), `useCampaignOptions`, `useCampaignPreview(id)`, `useCampaignSends(id, status, page)`, `useSaveCampaign`,
   `useCampaignAction` (start/pause), `useCampaignTest`. Posters upload through `useUploadFollowupFile`.
+- 2026-12-07 `useWhatsApp.ts` — `useWhatsAppOutbox()` (`retry`, `remove` → `/whatsapp/outbox/:id`), `useWhatsAppReact()`
+  (`POST /whatsapp/react`). `WAMessage` gains `pending: "queued"`, `outboxId`, `ack`, `reactions`, `call`. Send, send-file,
+  send-saved and forward now answer "Queued" at once.

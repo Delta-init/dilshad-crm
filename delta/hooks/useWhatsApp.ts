@@ -19,9 +19,19 @@ export interface WAMessage {
   forwarded?: boolean;
   /** Sent by a person from the saved messages — which one (a team's saved message: "library", its title). */
   saved?: { kind?: "followup" | "first_reply" | "library"; step: number; title?: string } | null;
-  /** Only on this screen, before the server has it: on its way, or it didn't go (and why). */
-  pending?: "sending" | "failed";
+  /**
+   * Not gone yet: on this screen only before the server has it ("sending"), or in the server's send queue — waiting
+   * its turn ("queued"), going ("sending"), or it didn't go and why ("failed"; `outboxId` to send it again or remove it).
+   */
+  pending?: "queued" | "sending" | "failed";
   failedReason?: string;
+  outboxId?: string;
+  /** One of ours: how far it got — 2 sent, 3 delivered, 4 read, 5 played. Null where WhatsApp never said. */
+  ack?: number | null;
+  /** Reactions on it: ours ("me") and theirs ("them"). */
+  reactions?: { from: "me" | "them"; emoji: string }[];
+  /** A WhatsApp call, as a line in the chat. */
+  call?: { video: boolean; status: "ringing" | "missed" | "answered" | "declined" } | null;
 }
 export interface WALead { id: string; name: string; status: string; owner: string }
 export interface WAChat {
@@ -194,6 +204,27 @@ export function useWhatsAppSend() {
       onSuccess: later,
     }),
   };
+}
+
+/* ── The send queue and reactions (2026-12-07) ── */
+
+/** One in the send queue that didn't go: sent again, or taken out. */
+export function useWhatsAppOutbox() {
+  const refresh = useRefresh();
+  const later = () => { void refresh(); };
+  return {
+    retry: useMutation({ mutationFn: async (id: string) => data<{ chat: string }>(await api.post(`/whatsapp/outbox/${id}/retry`)), onSettled: later }),
+    remove: useMutation({ mutationFn: async (id: string) => data<{ chat: string }>(await api.delete(`/whatsapp/outbox/${id}`)), onSettled: later }),
+  };
+}
+
+/** Your reaction on a message ("" takes it off). */
+export function useWhatsAppReact() {
+  const refresh = useRefresh();
+  return useMutation({
+    mutationFn: async (v: { messageId: string; emoji: string }) => data<{ chat: string }>(await api.post("/whatsapp/react", v)),
+    onSettled: () => { void refresh(); },
+  });
 }
 
 /* ── Forward, and the saved messages sent by hand (2026-10-28) ── */

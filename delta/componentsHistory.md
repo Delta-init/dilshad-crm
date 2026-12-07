@@ -1316,3 +1316,7 @@ A new close starts "Bonus given?" at yes with the course's bonus, marked "From t
   Paid so far, Left after the change, "can't be less", and "That is the course and fee it has now" only when the invoice
   agrees; the description adds "— in finance at …" when the enrolment and the invoice differ. `useCourseChange`'s
   `CourseChangeInfo` gains `inFinance?`.
+- 2026-12-07 `waUi.tsx` — `MessageBubble` / `Thread` take `MessageActions` (`onForward`, `onReact`, `onRetry`, `onRemove`):
+  `Ticks` (sent / delivered / read), `Reactions` under the bubble, `ReactButton` (six quick emoji), `FailedActions`
+  (Send again / Remove on a queued message that didn't go), "Waiting to send" for a queued one, a missed call in rose.
+  `Sidebar` also refreshes on `whatsapp_update`. `SavedMessagesButton` / forward toasts say "Sending…".

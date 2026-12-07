@@ -205,7 +205,7 @@ function mediaOf(m: proto.IMessage): { type: string; mime: string; fileName: str
 
 const EXT: Record<string, string> = { "image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/gif": ".gif", "video/mp4": ".mp4",
   "audio/ogg": ".ogg", "audio/mpeg": ".mp3", "audio/mp4": ".m4a", "application/pdf": ".pdf" };
-async function saveMedia(owner: string, buffer: Buffer, mime: string, fileName: string) {
+export async function saveMedia(owner: string, buffer: Buffer, mime: string, fileName: string) {
   const ext = EXT[mime.split(";")[0]!.trim()] || extname(fileName).slice(0, 10) || ".bin";
   const file = `${owner}/${randomUUID()}${ext}`;
   await mkdir(mediaPath(owner), { recursive: true });
@@ -299,6 +299,12 @@ export async function receive(owner: Owner, sock: WASocket, msg: WAMessage, opts
   if (!jid || jid.endsWith("@g.us") || jid.endsWith("@broadcast") || jid.endsWith("@newsletter")) return;
   const content = normalizeMessageContent(msg.message);
   if (!content || content.protocolMessage) return;
+  // A reaction belongs on the message it reacts to, not in a line of its own (2026-12-07).
+  if (content.reactionMessage) {
+    await applyReaction(owner, content.reactionMessage.key?.id ?? "", msg.key.fromMe ? "me" : "them", content.reactionMessage.text ?? "",
+      Number(msg.messageTimestamp ?? 0) * 1000);
+    return;
+  }
   let body = bodyOf(content).trim();
   let media = mediaOf(content);
   if (!body && !media) return;
@@ -345,6 +351,8 @@ export async function receive(owner: Owner, sock: WASocket, msg: WAMessage, opts
     read: fromMe || history,
     media: media ? { type: media.type, mime: media.mime, fileName: media.fileName, file: saved?.file ?? "", size: saved?.size ?? 0 } : null,
     ...(history ? { history: true } : {}),
+    // One of ours as the phone has it: how far it got (sent, delivered, read).
+    ...(fromMe && Number(msg.status) >= 2 ? { ack: Number(msg.status) } : {}),
     at: new Date(ts > 0 ? ts * 1000 : Date.now()),
   });
   // Their first message ever to this WhatsApp: noted for the automatic first reply (followups.ts runFirstReplies) —
@@ -383,6 +391,98 @@ export async function receive(owner: Owner, sock: WASocket, msg: WAMessage, opts
       }).catch(() => undefined);
     }
   }
+}
+
+/* ── Ticks, reactions, calls (2026-12-07) ───────────────────────────────── */
+
+const refresh = (ownerId: string, chat: string) => emitToUser(ownerId, "whatsapp_update", { chat });
+
+/** How far messages we sent got — only ever forward (a "delivered" after "read" changes nothing). */
+export async function applyAcks(owner: Owner, updates: { id: string; fromMe: boolean; status: number }[]): Promise<number> {
+  let changed = 0;
+  const chats = new Set<string>();
+  for (const u of updates) {
+    if (!u.id || !u.fromMe || !(u.status >= 2 && u.status <= 5)) continue;
+    const doc = await WhatsAppMessage.findOneAndUpdate(
+      { owner: new Types.ObjectId(owner.id), messageId: u.id, direction: "out", $or: [{ ack: { $exists: false } }, { ack: { $lt: u.status } }] },
+      { $set: { ack: u.status } }, { projection: { chat: 1 } },
+    ).lean<{ chat?: string } | null>();
+    if (doc?.chat) { changed++; chats.add(doc.chat); }
+  }
+  for (const chat of chats) refresh(owner.id, chat);
+  return changed;
+}
+
+/** A reaction put on (or, with no emoji, taken off) the message it is about — one per side. Unknown message: nothing. */
+export async function applyReaction(owner: Owner, messageId: string, from: "me" | "them", emoji: string, atMs = 0): Promise<boolean> {
+  if (!messageId) return false;
+  const filter = { owner: new Types.ObjectId(owner.id), messageId };
+  const doc = await WhatsAppMessage.findOneAndUpdate(filter, { $pull: { reactions: { from } } }, { projection: { chat: 1 } }).lean<{ chat?: string } | null>();
+  if (!doc) return false;
+  const text = String(emoji ?? "").trim().slice(0, 16);
+  if (text) await WhatsAppMessage.updateOne(filter, { $push: { reactions: { from, emoji: text, at: new Date(atMs > 0 ? atMs : Date.now()) } } });
+  if (doc.chat) refresh(owner.id, doc.chat);
+  return true;
+}
+
+/** Your reaction on a message kept here, sent from your WhatsApp ("" takes it off). */
+export async function sendReaction(userId: string, message: Pick<IWhatsAppMessage, "owner" | "messageId" | "jid" | "direction" | "call">, emoji: string): Promise<void> {
+  if (String(message.owner) !== userId) throw new WhatsAppError("You can react only from the WhatsApp the message is on", 403);
+  if (!message.messageId || !message.jid || message.call) throw new WhatsAppError("That message can't be reacted to");
+  const sock = connected(userId);
+  const owner = await ownerOf(userId);
+  await sock.sendMessage(message.jid, { react: { text: emoji, key: { remoteJid: message.jid, fromMe: message.direction === "out", id: message.messageId } } });
+  await applyReaction(owner, message.messageId, "me", emoji);
+}
+
+const CALL_END: Record<string, "missed" | "answered" | "declined"> = { timeout: "missed", reject: "declined", accept: "answered" };
+const callBody = (video: boolean, status: string) => {
+  const kind = video ? "video call" : "voice call";
+  return status === "missed" ? `📞 Missed ${kind}` : status === "declined" ? `📞 Declined ${kind}` : status === "answered" ? `📞 ${kind[0]!.toUpperCase()}${kind.slice(1)} (answered on the phone)` : `📞 Incoming ${kind}`;
+};
+
+/**
+ * A WhatsApp call from someone, as the phone reports it: a line in their chat when it rings, then how it ended —
+ * answered on the phone, declined, or missed (it stopped ringing unanswered). A missed one is unread and the owner is
+ * told. Calls can't be answered from the CRM.
+ */
+export async function noteCall(owner: Owner, sock: WASocket, c: { id: string; from: string; group?: boolean; video?: boolean; status: string; at?: Date }): Promise<void> {
+  if (!c.id || !c.from || c.group) return;
+  const ownerId = new Types.ObjectId(owner.id);
+  const messageId = `call:${c.id}`;
+  if (c.status === "offer") {
+    const phone = await phoneOf(sock, { remoteJid: c.from });
+    const key = phone ? phoneKey(phone) : "";
+    const kept = await store({
+      owner: ownerId, ownerName: owner.name, chat: phone || c.from, phone, key, jid: c.from,
+      direction: "in", body: callBody(!!c.video, "ringing"), messageId, senderName: phone || "", sentBy: null, sentByName: "",
+      lead: (await leadsByKey()).get(key || c.from) ?? null, read: true, media: null,
+      call: { id: c.id, video: !!c.video, status: "ringing" }, at: c.at instanceof Date && !Number.isNaN(c.at.getTime()) ? c.at : new Date(),
+    });
+    if (kept) refresh(owner.id, kept.chat);
+    return;
+  }
+  // "terminate" after no answer is a missed call; after an answer it is just the end.
+  const end = CALL_END[c.status] ?? (c.status === "terminate" ? "missed" : null);
+  if (!end) return;
+  const doc = await WhatsAppMessage.findOneAndUpdate(
+    { owner: ownerId, messageId, "call.status": "ringing" },
+    { $set: { "call.status": end, read: end !== "missed" } }, { new: true },
+  ).lean<IWhatsAppMessage | null>();
+  if (!doc) return;
+  await WhatsAppMessage.updateOne({ _id: doc._id }, { $set: { body: callBody(!!doc.call?.video, end) } });
+  refresh(owner.id, doc.chat);
+  if (end !== "missed") return;
+  const { Lead } = await import("../../models/Lead.js");
+  const leadDoc = doc.lead ? await Lead.findById(doc.lead).select("name").lean<{ name?: string } | null>() : null;
+  const who = String(leadDoc?.name ?? "").trim() || (doc.phone ? `+${doc.phone}` : "WhatsApp");
+  const holders = await holdersOf(owner.id, [{ chat: doc.chat, lead: doc.lead }]).catch(() => null);
+  const to = holders?.get(doc.chat) ?? owner.id;
+  emitToUser(to, "whatsapp_message", { chat: doc.chat, name: who, body: callBody(!!doc.call?.video, end) });
+  void sendPushToUser(to, {
+    title: `WhatsApp · ${who}`, body: callBody(!!doc.call?.video, end), tag: `wa-${doc.chat}`,
+    url: `/whatsapp?chat=${encodeURIComponent(doc.chat)}`, data: { type: "whatsapp_message", chat: doc.chat },
+  }).catch(() => undefined);
 }
 
 /* ── Linking ────────────────────────────────────────────────────────────── */
@@ -435,6 +535,8 @@ export async function connect(userId: string): Promise<void> {
       s.phone = digits(String(sock.user?.id ?? "").split(":")[0]!.split("@")[0]);
       s.qr = "";
       console.log(`[whatsapp] linked — ${owner.name} (${s.phone})`);
+      // What waited in the send queue while it was away goes now.
+      void import("./outbox.js").then((o) => o.kick(userId)).catch(() => undefined);
     }
     if (connection === "close") {
       const code = (lastDisconnect?.error as Boom | undefined)?.output?.statusCode;
@@ -464,6 +566,22 @@ export async function connect(userId: string): Promise<void> {
     if (contacts?.length) await keepContacts(owner, contacts).catch((err) => console.error(`[whatsapp] contacts not kept (${owner.name})`, err));
     for (const msg of messages) await receive(owner, sock, msg, { history: true }).catch((err) => console.error(`[whatsapp] past message not kept (${owner.name})`, err));
     console.log(`[whatsapp] past chats — ${owner.name}: ${messages.length} messages${progress != null ? ` (${progress}%)` : ""}`);
+  });
+
+  // How far our messages got: delivered, read (the ticks).
+  sock.ev.on("messages.update", (updates) => {
+    if (s.sock !== sock) return;
+    void applyAcks(owner, updates.map((u) => ({ id: u.key?.id ?? "", fromMe: !!u.key?.fromMe, status: Number(u.update?.status ?? 0) })))
+      .catch((err) => console.error(`[whatsapp] ticks not kept (${owner.name})`, err instanceof Error ? err.message : err));
+  });
+
+  // A WhatsApp call to this number: a line in its chat. The phone rings; nothing is answered here.
+  sock.ev.on("call", (calls) => {
+    if (s.sock !== sock) return;
+    for (const c of calls) {
+      void noteCall(owner, sock, { id: c.id, from: c.callerPn || c.from, group: !!c.isGroup, video: !!c.isVideo, status: c.status, at: c.date })
+        .catch((err) => console.error(`[whatsapp] call not kept (${owner.name})`, err instanceof Error ? err.message : err));
+    }
   });
 
   // Contacts' names as WhatsApp tells them (saved in the phone, or their own).
@@ -612,7 +730,7 @@ async function keepSent(owner: Owner, to: { jid: string; phone: string }, chat: 
     senderName: (opts.by ?? owner).name, sentBy: new Types.ObjectId((opts.by ?? owner).id),
     sentByName: opts.auto ? (opts.auto.kind === "first_reply" ? "Auto first reply" : opts.auto.kind === "keyword" ? "Auto keyword reply" : "Auto follow-up") : (opts.by ?? owner).name,
     lead: (await leadsByKey()).get(key || chat) ?? null,
-    read: true, media, at: new Date(), auto: opts.auto ?? null,
+    read: true, media, at: new Date(), auto: opts.auto ?? null, ack: 2,
     ...(opts.forwarded ? { forwarded: true } : {}),
     ...(opts.saved ? { saved: opts.saved } : {}),
   });

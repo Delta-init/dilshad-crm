@@ -14,7 +14,7 @@ import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import { Composer, shortTime, Thread, WA_GREEN } from "@/components/whatsapp/waUi";
 import {
-  errMsg, useFetchOlderForAll, useFetchOlderMessages, useWhatsAppChatActions, useWhatsAppChats, useWhatsAppLeadOptions, useWhatsAppLink, useWhatsAppMessages, useWhatsAppSend,
+  errMsg, useFetchOlderForAll, useFetchOlderMessages, useWhatsAppChatActions, useWhatsAppChats, useWhatsAppLeadOptions, useWhatsAppLink, useWhatsAppMessages, useWhatsAppOutbox, useWhatsAppReact, useWhatsAppSend,
   useWhatsAppSharing, useWhatsAppStatus, type WAChat, type WALeadOption, type WAMessage, type WAOwner, type WAStatusAnswer,
 } from "@/hooks/useWhatsApp";
 import { RecentFollowups } from "@/components/whatsapp/RecentFollowups";
@@ -245,9 +245,11 @@ function WhatsAppPage() {
   const chats = useMemo(() => chatsData?.chats ?? [], [chatsData]);
   const chat: WAChat | null = chats.find((c) => c.chat === chatId) ?? (draft?.chat === chatId ? draft : null)
     ?? (chatId ? { chat: chatId, phone: /^\d+$/.test(chatId) ? chatId : "", name: /^\d+$/.test(chatId) ? `+${chatId}` : chatId, whatsappName: "", lead: null, last: { body: "", at: "", direction: "out", media: null }, unread: 0, count: 0 } : null);
-  const { data: thread } = useWhatsAppMessages(viewing, chatId);
+  const { data: thread, refetch: refetchThread } = useWhatsAppMessages(viewing, chatId);
   const { read, createLead } = useWhatsAppChatActions();
   const send = useWhatsAppSend();
+  const outbox = useWhatsAppOutbox();
+  const react = useWhatsAppReact();
   const older = useFetchOlderMessages();
   const olderAll = useFetchOlderForAll();
   const loadOlderForAll = async () => {
@@ -288,8 +290,9 @@ function WhatsAppPage() {
     try {
       const r = await go();
       if (r?.chat && r.chat !== chatId) setChatId(r.chat);
-      // A moment for the chat to show the real one, so it doesn't blink out first.
-      setTimeout(() => setPending((p) => p.filter((m) => m.id !== id)), 3500);
+      // The server has it in its send queue now, and the chat shows that one (waiting, going, or not sent and why).
+      setPending((p) => p.filter((m) => m.id !== id));
+      void refetchThread();
     } catch (e) {
       const reason = errMsg(e, (e as { code?: string })?.code === "ECONNABORTED" ? "the server didn't answer" : "Not sent");
       setPending((p) => p.map((m) => (m.id === id ? { ...m, pending: "failed", failedReason: reason } : m)));
@@ -486,7 +489,10 @@ function WhatsAppPage() {
                   <Thread messages={[...(thread?.messages ?? []), ...pending.filter((p) => p.chat === chat.chat
                     // Not twice: once the chat has it, the "Sending…" one goes.
                     && !(p.pending === "sending" && (thread?.messages ?? []).some((m) => m.direction === "out" && m.body === p.body && Date.parse(m.at) >= Date.parse(p.at) - 60_000)))]} className="min-h-0 flex-1" empty={canSend ? "Write the first message" : "No messages yet"}
-                    onForward={st.me?.status === "connected" ? setForwarding : undefined} />
+                    onForward={st.me?.status === "connected" ? setForwarding : undefined}
+                    onReact={canSend ? (m, emoji) => react.mutate({ messageId: m.id, emoji }, { onError: (e) => toast.error(errMsg(e, "Couldn't react")) }) : undefined}
+                    onRetry={canSend ? (m) => outbox.retry.mutate(m.outboxId!, { onError: (e) => toast.error(errMsg(e, "Not sent")) }) : undefined}
+                    onRemove={canSend ? (m) => outbox.remove.mutate(m.outboxId!, { onError: (e) => toast.error(errMsg(e, "Couldn't remove it")) }) : undefined} />
                   {canSend
                     ? <Composer onSendText={sendText} onSendFile={sendFile}
                         extra={<SavedMessagesButton chat={chat.chat} onSent={(c) => { if (c && c !== chatId) setChatId(c); }} />} />
