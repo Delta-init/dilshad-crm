@@ -1320,3 +1320,5 @@ A new close starts "Bonus given?" at yes with the course's bonus, marked "From t
   `Ticks` (sent / delivered / read), `Reactions` under the bubble, `ReactButton` (six quick emoji), `FailedActions`
   (Send again / Remove on a queued message that didn't go), "Waiting to send" for a queued one, a missed call in rose.
   `Sidebar` also refreshes on `whatsapp_update`. `SavedMessagesButton` / forward toasts say "Sending…".
+- 2026-12-07 `waUi.tsx` — `MessageActions` gains `onDelete` / `onRestore`: `DeleteButton` (bin + confirm popover),
+  `DeletedLine` ("Deleted by X · time" + Restore) and a faded, dashed bubble for a deleted message.

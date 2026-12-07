@@ -32,6 +32,8 @@ export interface WAMessage {
   reactions?: { from: "me" | "them"; emoji: string }[];
   /** A WhatsApp call, as a line in the chat. */
   call?: { video: boolean; status: "ringing" | "missed" | "answered" | "declined" } | null;
+  /** Deleted from the CRM's chat — only a Super Admin is given these, to see who deleted what. */
+  deleted?: { byName: string; at: string } | null;
 }
 export interface WALead { id: string; name: string; status: string; owner: string }
 export interface WAChat {
@@ -215,6 +217,16 @@ export function useWhatsAppOutbox() {
   return {
     retry: useMutation({ mutationFn: async (id: string) => data<{ chat: string }>(await api.post(`/whatsapp/outbox/${id}/retry`)), onSettled: later }),
     remove: useMutation({ mutationFn: async (id: string) => data<{ chat: string }>(await api.delete(`/whatsapp/outbox/${id}`)), onSettled: later }),
+  };
+}
+
+/** A message deleted from the CRM's chat (it stays on WhatsApp) — and, for a Super Admin, put back. */
+export function useWhatsAppDeleteMessage() {
+  const refresh = useRefresh();
+  const later = () => { void refresh(); };
+  return {
+    remove: useMutation({ mutationFn: async (id: string) => data<{ chat: string }>(await api.delete(`/whatsapp/messages/${id}`)), onSettled: later }),
+    restore: useMutation({ mutationFn: async (id: string) => data<{ chat: string }>(await api.post(`/whatsapp/messages/${id}/restore`)), onSettled: later }),
   };
 }
 

@@ -14,7 +14,7 @@ import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import { Composer, shortTime, Thread, WA_GREEN } from "@/components/whatsapp/waUi";
 import {
-  errMsg, useFetchOlderForAll, useFetchOlderMessages, useWhatsAppChatActions, useWhatsAppChats, useWhatsAppLeadOptions, useWhatsAppLink, useWhatsAppMessages, useWhatsAppOutbox, useWhatsAppReact, useWhatsAppSend,
+  errMsg, useFetchOlderForAll, useFetchOlderMessages, useWhatsAppChatActions, useWhatsAppChats, useWhatsAppLeadOptions, useWhatsAppDeleteMessage, useWhatsAppLink, useWhatsAppMessages, useWhatsAppOutbox, useWhatsAppReact, useWhatsAppSend,
   useWhatsAppSharing, useWhatsAppStatus, type WAChat, type WALeadOption, type WAMessage, type WAOwner, type WAStatusAnswer,
 } from "@/hooks/useWhatsApp";
 import { RecentFollowups } from "@/components/whatsapp/RecentFollowups";
@@ -250,6 +250,7 @@ function WhatsAppPage() {
   const send = useWhatsAppSend();
   const outbox = useWhatsAppOutbox();
   const react = useWhatsAppReact();
+  const del = useWhatsAppDeleteMessage();
   const older = useFetchOlderMessages();
   const olderAll = useFetchOlderForAll();
   const loadOlderForAll = async () => {
@@ -492,7 +493,10 @@ function WhatsAppPage() {
                     onForward={st.me?.status === "connected" ? setForwarding : undefined}
                     onReact={canSend ? (m, emoji) => react.mutate({ messageId: m.id, emoji }, { onError: (e) => toast.error(errMsg(e, "Couldn't react")) }) : undefined}
                     onRetry={canSend ? (m) => outbox.retry.mutate(m.outboxId!, { onError: (e) => toast.error(errMsg(e, "Not sent")) }) : undefined}
-                    onRemove={canSend ? (m) => outbox.remove.mutate(m.outboxId!, { onError: (e) => toast.error(errMsg(e, "Couldn't remove it")) }) : undefined} />
+                    onRemove={canSend ? (m) => outbox.remove.mutate(m.outboxId!, { onError: (e) => toast.error(errMsg(e, "Couldn't remove it")) }) : undefined}
+                    // Delete from the CRM's chat: whoever may write in it — and a Super Admin, in anyone's (who also sees the deleted ones, and can put one back).
+                    onDelete={canSend || st.canShare ? (m) => del.remove.mutate(m.id, { onSuccess: () => toast.success("Deleted from the CRM — it stays on WhatsApp"), onError: (e) => toast.error(errMsg(e, "Couldn't delete it")) }) : undefined}
+                    onRestore={st.canShare ? (m) => del.restore.mutate(m.id, { onSuccess: () => toast.success("Restored"), onError: (e) => toast.error(errMsg(e, "Couldn't restore it")) }) : undefined} />
                   {canSend
                     ? <Composer onSendText={sendText} onSendFile={sendFile}
                         extra={<SavedMessagesButton chat={chat.chat} onSent={(c) => { if (c && c !== chatId) setChatId(c); }} />} />

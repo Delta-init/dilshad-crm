@@ -27,6 +27,7 @@ import {
   connect, contactNames, disconnect, fetchOlder, fetchOlderForAll, forwardMessage, LABEL, rememberLead, intlNumbers, leadsByKey, mediaPath, realMime, sendFile, sendReaction, sendText, status, toIntl, whatsappEnabled, WhatsAppError,
 } from "../services/whatsapp/service.js";
 import { newBatch, pendingIn, queueFile, queueText, removeQueued, retryQueued } from "../services/whatsapp/outbox.js";
+import { emitToUser } from "../socket.js";
 import type { AuthenticatedRequest } from "../types/index.js";
 import { sendError, sendSuccess } from "../utils/response.js";
 
@@ -152,7 +153,13 @@ router.get("/followups/file-view", async (req, res, next) => {
 type MessageDoc = { _id: Types.ObjectId; direction: string; body?: string; at: Date; senderName?: string; sentByName?: string;
   media?: { type: string; mime: string; fileName: string; size: number; file: string } | null; auto?: { kind?: string; step: number; of: number } | null;
   forwarded?: boolean; saved?: { kind?: string; step: number; title?: string } | null;
-  ack?: number; reactions?: { from: string; emoji: string }[]; call?: { video?: boolean; status: string } | null };
+  ack?: number; reactions?: { from: string; emoji: string }[]; call?: { video?: boolean; status: string } | null;
+  deleted?: { byName?: string; at: Date } | null };
+/**
+ * Messages deleted from the CRM's chat (2026-12-07) are hidden from everyone but a Super Admin, who sees them marked.
+ * `{ deleted: null }` matches a message with no such mark.
+ */
+const notDeleted = (req: AuthenticatedRequest): Record<string, unknown> => (isSuperAdmin(req.user!.role ?? null) ? {} : { deleted: null });
 const shape = (m: MessageDoc, viewerId: string) => ({
   id: String(m._id),
   direction: m.direction,
@@ -171,6 +178,8 @@ const shape = (m: MessageDoc, viewerId: string) => ({
   reactions: (m.reactions ?? []).map((r) => ({ from: r.from, emoji: r.emoji })),
   // A WhatsApp call, as a line in the chat.
   call: m.call ? { video: m.call.video === true, status: m.call.status } : null,
+  // Deleted from the CRM's chat — only a Super Admin is ever given one of these.
+  deleted: m.deleted ? { byName: m.deleted.byName ?? "", at: m.deleted.at } : null,
 });
 
 async function leadsBrief(ids: unknown[]) {
@@ -312,7 +321,7 @@ router.get("/chats", checkPermission("whatsapp", "view"), async (req: Authentica
     // A WhatsApp more than one person uses: more chats read, then only the viewer's kept (holders.ts).
     const shared = (await tellees(owner)).length > 1;
     const all = await WhatsAppMessage.aggregate<{ _id: string; last: MessageDoc & { phone?: string; key?: string; lead?: Types.ObjectId | null }; count: number; unread: number; name: string }>([
-      { $match: { owner: new Types.ObjectId(owner) } },
+      { $match: { owner: new Types.ObjectId(owner), ...notDeleted(req) } },
       // Newest first; two in one second by the order they came in.
       { $sort: { at: -1, _id: -1 } },
       { $group: {
@@ -359,7 +368,7 @@ router.get("/messages", checkPermission("whatsapp", "view"), async (req: Authent
     const chat = str(req.query.chat, 120);
     if (!chat) { sendError(res, "chat is required", 400); return; }
     if (!(await mayUseChat(req, res, owner, chat))) return;
-    const docs = (await WhatsAppMessage.find({ owner: new Types.ObjectId(owner), chat }).sort({ at: -1, _id: -1 }).limit(300).lean<MessageDoc[]>()).reverse();
+    const docs = (await WhatsAppMessage.find({ owner: new Types.ObjectId(owner), chat, ...notDeleted(req) }).sort({ at: -1, _id: -1 }).limit(300).lean<MessageDoc[]>()).reverse();
     sendSuccess(res, "Messages", {
       ownerId: owner, chat,
       canSend: owner === await phoneOf(req) && canWhatsApp(viewer(req), "create") && status(owner).status === "connected",
@@ -378,7 +387,7 @@ router.get("/unread", checkPermission("whatsapp", "view"), async (req: Authentic
     const now = new Date();
     const since = typeof req.query.since === "string" && /^\d{4}-\d{2}-\d{2}T/.test(req.query.since) ? new Date(req.query.since) : null;
     const phone = await phoneOf(req);
-    const base = { owner: new Types.ObjectId(phone), direction: "in", read: false };
+    const base = { owner: new Types.ObjectId(phone), direction: "in", read: false, deleted: null };
     // A WhatsApp more than one person uses: only the viewer's chats count, and only theirs pop up (holders.ts).
     let unread: number, seen: ((chat: string) => boolean) | null = null;
     if ((await tellees(phone)).length > 1) {
@@ -504,7 +513,7 @@ router.post("/forward", checkPermission("whatsapp", "create"), async (req: Authe
     const chats = [...new Set((Array.isArray(req.body?.chats) ? req.body.chats : []).map((c: unknown) => str(c, 120)).filter(Boolean))] as string[];
     if (!isId(messageId) || !chats.length) { sendError(res, "messageId and at least one chat are required", 400); return; }
     if (chats.length > 10) { sendError(res, "Forward to up to 10 chats at a time", 400); return; }
-    const source = await WhatsAppMessage.findById(messageId).select("owner body media call").lean();
+    const source = await WhatsAppMessage.findOne({ _id: messageId, ...notDeleted(req) }).select("owner body media call").lean();
     if (!source) { sendError(res, "Message not found", 404); return; }
     const owners = await readableOwners(viewer(req));
     if (owners && !owners.has(String(source.owner))) { sendError(res, "Message not found", 404); return; }
@@ -641,13 +650,51 @@ router.post("/react", checkPermission("whatsapp", "create"), async (req: Authent
     const emoji = String(req.body?.emoji ?? "").trim();
     if (!isId(messageId)) { sendError(res, "messageId is required", 400); return; }
     if ([...emoji].length > 4) { sendError(res, "One emoji", 400); return; }
-    const doc = await WhatsAppMessage.findById(messageId).select("owner chat messageId jid direction call").lean();
+    const doc = await WhatsAppMessage.findOne({ _id: messageId, deleted: null }).select("owner chat messageId jid direction call").lean();
     if (!doc) { sendError(res, "Message not found", 404); return; }
     const phone = await phoneOf(req);
     if (String(doc.owner) !== phone) { sendError(res, "You can react only from the WhatsApp the message is on", 403); return; }
     if (!(await mayUseChat(req, res, phone, doc.chat, true))) return;
     await sendReaction(phone, doc, emoji);
     sendSuccess(res, emoji ? "Reacted" : "Reaction removed", { chat: doc.chat });
+  } catch (err) { fail(res, next, err); }
+});
+
+/* ── Delete from the CRM's chat (2026-12-07) ─────────────────────────────── */
+
+/**
+ * DELETE /whatsapp/messages/:id — a message taken out of the CRM's chat: yours to delete where you may write in that
+ * chat (a Super Admin: any). It stays on WhatsApp and is kept here, hidden from everyone but a Super Admin.
+ */
+router.delete("/messages/:id", checkPermission("whatsapp", "create"), async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const id = str(req.params.id, 40);
+    if (!isId(id)) { sendError(res, "Message not found", 404); return; }
+    const doc = await WhatsAppMessage.findOne({ _id: id, deleted: null }).select("owner chat").lean();
+    if (!doc) { sendError(res, "Message not found", 404); return; }
+    if (!isSuperAdmin(req.user!.role ?? null)) {
+      const phone = await phoneOf(req);
+      if (String(doc.owner) !== phone) { sendError(res, "Message not found", 404); return; }
+      if (!(await mayUseChat(req, res, phone, doc.chat, true))) return;
+    }
+    const by = await User.findById(req.user!.userId).select("name email").lean<{ name?: string; email?: string } | null>();
+    // Read with it: one nobody can see any more must not stay in the unread count.
+    await WhatsAppMessage.updateOne({ _id: doc._id, deleted: null },
+      { $set: { deleted: { by: new Types.ObjectId(req.user!.userId), byName: String(by?.name || by?.email || ""), at: new Date() }, read: true } });
+    emitToUser(String(doc.owner), "whatsapp_update", { chat: doc.chat });
+    sendSuccess(res, "Deleted from the CRM", { chat: doc.chat });
+  } catch (err) { fail(res, next, err); }
+});
+
+/** POST /whatsapp/messages/:id/restore — a Super Admin puts a deleted message back in the chat. */
+router.post("/messages/:id/restore", checkPermission("whatsapp", "view"), async (req: AuthenticatedRequest, res, next) => {
+  try {
+    if (!isSuperAdmin(req.user!.role ?? null)) { sendError(res, "Only a Super Admin restores a deleted message", 403); return; }
+    const id = str(req.params.id, 40);
+    const doc = isId(id) ? await WhatsAppMessage.findOneAndUpdate({ _id: id, deleted: { $ne: null } }, { $unset: { deleted: 1 } }, { projection: { owner: 1, chat: 1 } }).lean() : null;
+    if (!doc) { sendError(res, "Message not found", 404); return; }
+    emitToUser(String(doc.owner), "whatsapp_update", { chat: doc.chat });
+    sendSuccess(res, "Restored", { chat: doc.chat });
   } catch (err) { fail(res, next, err); }
 });
 
@@ -821,6 +868,7 @@ router.get("/lead/:leadId", checkPermission("whatsapp", "view"), checkPermission
     const linked = (await WhatsAppLink.find({ lead: new Types.ObjectId(leadId) }).select("key").lean()).map((l) => l.key);
     const filter: Record<string, unknown> = { $or: [{ key: { $in: [...phoneKeys(lead.phone), ...linked] } }, { chat: { $in: linked } }, { lead: new Types.ObjectId(leadId) }] };
     if (owners) filter.owner = { $in: [...owners].map((i) => new Types.ObjectId(i)) };
+    Object.assign(filter, notDeleted(req));
     const docs = (await WhatsAppMessage.find(filter).sort({ at: -1, _id: -1 }).limit(400).lean<(MessageDoc & { owner: Types.ObjectId; ownerName?: string; chat: string; phone?: string })[]>()).reverse();
     const threads = new Map<string, { ownerId: string; ownerName: string; chat: string; phone: string; messages: ReturnType<typeof shape>[] }>();
     for (const m of docs) {
