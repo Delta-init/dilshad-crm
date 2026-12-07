@@ -589,6 +589,14 @@ export async function connect(userId: string): Promise<void> {
     }
   });
 
+  // WhatsApp Business labels (2026-12-07): made, renamed or deleted, and put on a chat or taken off.
+  sock.ev.on("labels.edit", (label) => {
+    if (s.sock === sock) void import("./labels.js").then((l) => l.keepLabel(userId, label)).catch((err) => console.error(`[whatsapp] label not kept (${owner.name})`, err instanceof Error ? err.message : err));
+  });
+  sock.ev.on("labels.association", ({ association, type }) => {
+    if (s.sock === sock) void import("./labels.js").then((l) => l.keepChatLabel(userId, association, type)).catch((err) => console.error(`[whatsapp] chat label not kept (${owner.name})`, err instanceof Error ? err.message : err));
+  });
+
   // Contacts' names as WhatsApp tells them (saved in the phone, or their own).
   sock.ev.on("contacts.upsert", (contacts) => { if (s.sock === sock) void keepContacts(owner, contacts).catch(() => 0); });
   sock.ev.on("contacts.update", (contacts) => { if (s.sock === sock) void keepContacts(owner, contacts as ContactIn[]).catch(() => 0); });
@@ -749,6 +757,8 @@ export const connectedOwnerIds = () => [...sessions].filter(([, s]) => !!s.sock 
 
 /** Whether this person's WhatsApp is linked and up, here — the automatic follow-ups send only then. */
 export const isConnected = (userId: string) => { const s = session(userId); return !!s.sock && s.status === "connected"; };
+/** A person's linked WhatsApp itself, while it is up — for what is done on WhatsApp other than sending (labels.ts). */
+export const socketOf = (userId: string): WASocket | null => { const s = session(userId); return s.sock && s.status === "connected" ? s.sock : null; };
 
 export async function sendText(userId: string, chat: string, text: string, opts: SendOpts = {}) {
   const sock = connected(userId);

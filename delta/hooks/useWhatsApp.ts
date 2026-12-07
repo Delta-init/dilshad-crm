@@ -36,11 +36,15 @@ export interface WAMessage {
   deleted?: { byName: string; at: string } | null;
 }
 export interface WALead { id: string; name: string; status: string; owner: string }
+/** A WhatsApp Business label of a linked account (2026-12-07); `color` is WhatsApp's colour number. */
+export interface WALabel { id: string; name: string; color: number }
 export interface WAChat {
   chat: string; phone: string; name: string; whatsappName: string; lead: WALead | null;
   last: { body: string; at: string; direction: "in" | "out"; media: string | null }; unread: number; count: number;
   /** For the list's filters (2026-12-07): the first reply went, and which follow-up steps went — by hand or automatic. */
   firstReply?: boolean; followups?: number[];
+  /** The WhatsApp Business labels on it (2026-12-07), by label id. */
+  labels?: string[];
   /** A student — marked so, or enrolled (2026-10-30): no automatic messages. */
   student?: "marked" | "enrolled" | null;
 }
@@ -119,7 +123,7 @@ export function useWhatsAppStatus(enabled = true) {
 export function useWhatsAppChats(ownerId: string) {
   return useQuery({
     queryKey: ["whatsapp", "chats", ownerId],
-    queryFn: async () => data<{ ownerId: string; canSend: boolean; chats: WAChat[] }>(await api.get("/whatsapp/chats", { params: { ownerId } })),
+    queryFn: async () => data<{ ownerId: string; canSend: boolean; labels?: WALabel[]; chats: WAChat[] }>(await api.get("/whatsapp/chats", { params: { ownerId } })),
     enabled: !!ownerId,
     // A new message refreshes these at once over the socket (whatsapp_message); this is only the fallback.
     refetchInterval: 30_000,
@@ -243,6 +247,21 @@ export function useWhatsAppReact() {
     mutationFn: async (v: { messageId: string; emoji: string }) => data<{ chat: string }>(await api.post("/whatsapp/react", v)),
     onSettled: () => { void refresh(); },
   });
+}
+
+/** WhatsApp Business labels: put one on a chat or take it off (on the phone too), and load the ones already on the phone. */
+export function useWhatsAppLabels() {
+  const refresh = useRefresh();
+  return {
+    set: useMutation({
+      mutationFn: async (v: { chat: string; labelId: string; on: boolean }) => data<{ chat: string }>(await api.post("/whatsapp/labels/set", v)),
+      onSettled: () => { void refresh(); },
+    }),
+    sync: useMutation({
+      mutationFn: async () => data<{ labels: number; chats: number }>(await api.post("/whatsapp/labels/sync")),
+      onSettled: () => { void refresh(); },
+    }),
+  };
 }
 
 /* ── Forward, and the saved messages sent by hand (2026-10-28) ── */

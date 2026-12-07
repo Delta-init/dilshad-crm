@@ -27,6 +27,7 @@ import {
   connect, contactNames, disconnect, fetchOlder, fetchOlderForAll, forwardMessage, LABEL, rememberLead, intlNumbers, leadsByKey, mediaPath, realMime, sendFile, sendReaction, sendText, status, toIntl, whatsappEnabled, WhatsAppError,
 } from "../services/whatsapp/service.js";
 import { newBatch, pendingIn, queueFile, queueText, removeQueued, retryQueued } from "../services/whatsapp/outbox.js";
+import { chatLabelsOf, labelsOf, setChatLabel, syncLabels } from "../services/whatsapp/labels.js";
 import { emitToUser } from "../socket.js";
 import type { AuthenticatedRequest } from "../types/index.js";
 import { sendError, sendSuccess } from "../utils/response.js";
@@ -346,8 +347,11 @@ router.get("/chats", checkPermission("whatsapp", "view"), async (req: Authentica
     // Their name as saved in the owner's phone, else their own on WhatsApp (whatsapp_contacts).
     const names = await contactNames(owner, rows.map((r) => r.last.key ?? ""));
     const students = await studentKeys(rows.map((r) => r.last.key ?? ""));
+    // WhatsApp Business labels (2026-12-07): the account's own, and which each chat carries.
+    const labelsOn = await chatLabelsOf(owner);
     sendSuccess(res, "Chats", {
       ownerId: owner,
+      labels: await labelsOf(owner),
       canSend: owner === await phoneOf(req) && canWhatsApp(viewer(req), "create") && status(owner).status === "connected",
       chats: rows.map((r) => {
         const lead = leads.get(String(leadOf(r) ?? "")) ?? null;
@@ -359,6 +363,7 @@ router.get("/chats", checkPermission("whatsapp", "view"), async (req: Authentica
           last: { body: r.last.body ?? "", at: r.last.at, direction: r.last.direction, media: r.last.media?.type ?? null },
           unread: r.unread, count: r.count,
           // For the filters: did the first reply go, and which follow-up steps.
+          labels: labelsOn(r._id, (r.last as { jid?: string }).jid),
           firstReply: r.firstReply > 0,
           followups: r.followups.filter((s): s is number => typeof s === "number" && s > 0).sort((a, b) => a - b),
           // A student — marked so, or enrolled: no automatic messages (2026-10-30).
@@ -667,6 +672,25 @@ router.post("/react", checkPermission("whatsapp", "create"), async (req: Authent
     await sendReaction(phone, doc, emoji);
     sendSuccess(res, emoji ? "Reacted" : "Reaction removed", { chat: doc.chat });
   } catch (err) { fail(res, next, err); }
+});
+
+/* ── WhatsApp Business labels (2026-12-07) ──────────────────────────────── */
+
+/** POST /whatsapp/labels/set { chat, labelId, on } — a label put on a chat of yours, or taken off: on the phone too. */
+router.post("/labels/set", checkPermission("whatsapp", "create"), async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const chat = str(req.body?.chat, 120); const labelId = str(req.body?.labelId, 40);
+    if (!chat || !labelId || typeof req.body?.on !== "boolean") { sendError(res, "chat, labelId and on are required", 400); return; }
+    const phone = await phoneOf(req);
+    if (!(await mayUseChat(req, res, phone, chat))) return;
+    await setChatLabel(phone, chat, labelId, req.body.on);
+    sendSuccess(res, req.body.on ? "Label added" : "Label removed", { chat });
+  } catch (err) { fail(res, next, err); }
+});
+
+/** POST /whatsapp/labels/sync — the labels already on your WhatsApp Business, asked of WhatsApp again. */
+router.post("/labels/sync", checkPermission("whatsapp", "create"), async (req: AuthenticatedRequest, res, next) => {
+  try { sendSuccess(res, "Labels loaded", await syncLabels(await phoneOf(req))); } catch (err) { fail(res, next, err); }
 });
 
 /* ── Delete from the CRM's chat (2026-12-07) ─────────────────────────────── */

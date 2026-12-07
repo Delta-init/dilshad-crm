@@ -932,3 +932,5 @@ on the lead is marked done. `getUserLeadStats` also returns `meeting_done`.
   `followups.sendSavedMessage(..., via?)` — `SavedVia` lets the route hand the parts to the queue.
 - 2026-12-07 `services/whatsapp/followups.ts` — `applyStatusRule(ownerId, key, chat, messageId, text)` (a team's status
   rules on an incoming message), `parseStatusRules`, `STATUS_RULE_STATUSES`; `matchKeyword` is generic over any rule with `keywords`.
+- 2026-12-07 `services/whatsapp/labels.ts` — `keepLabel`, `keepChatLabel`, `labelsOf`, `chatLabelsOf`, `setChatLabel`,
+  `syncLabels`; `service.ts` gains `socketOf(userId)` (the linked socket while it is up).

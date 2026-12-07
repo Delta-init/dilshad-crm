@@ -980,3 +980,7 @@ the list loads.
 Teams → the team → WhatsApp → "Status from their reply": rules of words or phrases and the status they set (Lost with
 its reason, Wrong Number, Call Back, Pending Response), a switch, and "Try a message". Shown only once the server knows
 status rules.
+
+## WhatsApp Business labels (2026-12-07)
+Chats show their WhatsApp Business labels as coloured chips; the chat filter lists the labels with counts; an open
+chat has a "Labels" picker to tick a label on or off (it changes on the phone too) and "Load labels from the phone".

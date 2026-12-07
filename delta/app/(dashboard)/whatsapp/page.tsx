@@ -15,12 +15,13 @@ import { cn } from "@/lib/utils";
 import { Composer, shortTime, Thread, WA_GREEN } from "@/components/whatsapp/waUi";
 import {
   errMsg, useFetchOlderForAll, useFetchOlderMessages, useWhatsAppChatActions, useWhatsAppChats, useWhatsAppLeadOptions, useWhatsAppDeleteMessage, useWhatsAppLink, useWhatsAppMessages, useWhatsAppOutbox, useWhatsAppReact, useWhatsAppSend,
-  useWhatsAppSharing, useWhatsAppStatus, type WAChat, type WALeadOption, type WAMessage, type WAOwner, type WAStatusAnswer,
+  useWhatsAppSharing, useWhatsAppStatus, type WAChat, type WALabel, type WALeadOption, type WAMessage, type WAOwner, type WAStatusAnswer,
 } from "@/hooks/useWhatsApp";
 import { RecentFollowups } from "@/components/whatsapp/RecentFollowups";
 import { FollowupsPanel } from "@/components/whatsapp/FollowupsPanel";
 import { ChatLeadStatus } from "@/components/whatsapp/ChatLeadStatus";
 import { ChatTools, StudentBadge } from "@/components/whatsapp/ChatTools";
+import { LabelChips, LabelPicker } from "@/components/whatsapp/ChatLabels";
 import { ForwardDialog, SavedMessagesButton } from "@/components/whatsapp/ForwardAndSaved";
 
 /* ────────────────────────────────────────────────────────────────────────────
@@ -41,7 +42,8 @@ const CHAT_FILTERS = [
   { id: "followup", label: "Follow-up sent", test: (c: WAChat) => !!c.followups?.length },
   { id: "nofollowup", label: "No follow-up yet", test: (c: WAChat) => !c.followups?.length },
 ] as const;
-type ChatFilter = (typeof CHAT_FILTERS)[number]["id"];
+/** One of those, or "label:<id>" — a WhatsApp Business label. */
+type ChatFilter = string;
 const STATUS: Record<string, { label: string; cls: string; dot: string }> = {
   connected: { label: "Linked", cls: "border-emerald-500/40 bg-emerald-500/10 text-emerald-500", dot: "bg-emerald-500" },
   qr_ready: { label: "Scan the QR", cls: "border-amber-500/40 bg-amber-500/10 text-amber-500", dot: "bg-amber-500" },
@@ -163,10 +165,10 @@ function SharePanel({ owner, owners }: { owner: WAOwner; owners: WAOwner[] }) {
 
 /** Leads you may link a chat to or message — by name or number, as you type. */
 /** The filter of the chat list: a button beside the search, its choices with how many chats each has. */
-function ChatFilterBar({ filter, onFilter, counts }: { filter: ChatFilter; onFilter: (f: ChatFilter) => void; counts: number[] }) {
+function ChatFilterBar({ filter, onFilter, counts, labels }: { filter: ChatFilter; onFilter: (f: ChatFilter) => void; counts: number[]; labels: (WALabel & { count: number })[] }) {
   const on = filter !== "all";
   return (
-    <Select value={filter} onValueChange={(v) => onFilter(v as ChatFilter)}>
+    <Select value={filter} onValueChange={onFilter}>
       <SelectTrigger aria-label="Filter chats" title="Filter chats"
         className={cn("h-9 w-9 shrink-0 justify-center p-0 [&>svg:last-child]:hidden", on && "border-primary bg-primary/10 text-primary")}>
         <ListFilter className="h-4 w-4" />
@@ -174,6 +176,10 @@ function ChatFilterBar({ filter, onFilter, counts }: { filter: ChatFilter; onFil
       <SelectContent align="end">
         {CHAT_FILTERS.map((f, i) => (
           <SelectItem key={f.id} value={f.id}>{f.label} <span className="text-muted-foreground">({counts[i]})</span></SelectItem>
+        ))}
+        {labels.length > 0 && <p className="border-t px-2 pb-1 pt-2 text-[11px] font-medium text-muted-foreground">WhatsApp labels</p>}
+        {labels.map((l) => (
+          <SelectItem key={l.id} value={`label:${l.id}`}>{l.name} <span className="text-muted-foreground">({l.count})</span></SelectItem>
         ))}
       </SelectContent>
     </Select>
@@ -348,7 +354,12 @@ function WhatsAppPage() {
   // The filter, on top of the search; "Follow-up sent" can be narrowed to one step.
   const steps = Array.from(new Set(found.flatMap((c) => c.followups ?? []))).sort((a, b) => a - b);
   const step = filter === "followup" && steps.includes(fuStep) ? fuStep : 0;
-  const pass = CHAT_FILTERS.find((f) => f.id === filter)!.test;
+  // A WhatsApp Business label as the filter ("label:<id>"); one that is gone: everything.
+  const labels = chatsData?.labels ?? [];
+  const byLabel = filter.startsWith("label:") ? labels.find((l) => `label:${l.id}` === filter) : undefined;
+  const pass = byLabel ? (c: WAChat) => !!c.labels?.includes(byLabel.id) : (CHAT_FILTERS.find((f) => f.id === filter) ?? CHAT_FILTERS[0]).test;
+  const filterName = byLabel ? byLabel.name : (CHAT_FILTERS.find((f) => f.id === filter) ?? CHAT_FILTERS[0]).label;
+  const filtering = !!byLabel || CHAT_FILTERS.some((f) => f.id === filter && f.id !== "all");
   const shown = found.filter((c) => pass(c) && (!step || !!c.followups?.includes(step)));
   const canSend = mine && !!chatsData?.canSend;
 
@@ -411,7 +422,8 @@ function WhatsAppPage() {
                     <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
                     <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search name or number" className="h-9 pl-8" />
                   </div>
-                  <ChatFilterBar filter={filter} onFilter={setFilter} counts={CHAT_FILTERS.map((f) => found.filter(f.test).length)} />
+                  <ChatFilterBar filter={filter} onFilter={setFilter} counts={CHAT_FILTERS.map((f) => found.filter(f.test).length)}
+                    labels={labels.map((l) => ({ ...l, count: found.filter((c) => c.labels?.includes(l.id)).length }))} />
                   <Button variant="ghost" size="icon" className="h-9 w-9 shrink-0" onClick={toggleFull} title={full ? "Exit full screen" : "Full screen"} aria-label={full ? "Exit full screen" : "Full screen"}>
                     {full ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
                   </Button>
@@ -456,9 +468,9 @@ function WhatsAppPage() {
                     ))}
                   </div>
                 )}
-                {filter !== "all" && (
+                {filtering && (
                   <p className="flex items-center justify-between border-b bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground">
-                    <span><span className="font-medium text-foreground">{CHAT_FILTERS.find((f) => f.id === filter)!.label}{step ? ` · step ${step}` : ""}</span> · {shown.length} of the newest {chats.length} chats</span>
+                    <span><span className="font-medium text-foreground">{filterName}{step ? ` · step ${step}` : ""}</span> · {shown.length} of the newest {chats.length} chats</span>
                     <button type="button" onClick={() => setFilter("all")} className="text-primary hover:underline">Clear</button>
                   </p>
                 )}
@@ -479,6 +491,7 @@ function WhatsAppPage() {
                       {c.lead
                         ? <p className="truncate text-[11px] text-muted-foreground">Lead · {c.lead.status}{c.phone ? ` · ${fmtPhone(c.phone)}` : ""}</p>
                         : <p className="text-[11px] text-amber-500">Not a lead{c.phone ? ` · ${fmtPhone(c.phone)}` : ""}</p>}
+                      <LabelChips ids={c.labels} labels={labels} className="mt-1" />
                     </div>
                   </button>
                 ))}
@@ -511,6 +524,7 @@ function WhatsAppPage() {
                     </div>
                     {/* Student or not, log a call, their calls (2026-10-30) */}
                     <ChatTools ownerId={viewing} chat={chat.chat} />
+                    <LabelPicker chat={chat.chat} ids={chat.labels} labels={labels} canEdit={canSend} />
                     {/* The lead's status, from here (as on the lead page) */}
                     {chat.lead && (mine || !st.canLink) && <ChatLeadStatus lead={chat.lead} />}
                     {chat.lead && (

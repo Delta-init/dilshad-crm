@@ -482,3 +482,4 @@ the last screen leaves → the watch stops 15 s later (unless one joins meanwhil
 ## `whatsapp_update` (server→client, 2026-12-07)
 `{ chat }` to the WhatsApp's owner (and the sender on a shared one): the send queue moved, a tick changed, a reaction
 came or went, a call's line changed. The client refreshes its WhatsApp queries; no sound, no pop-up.
+- 2026-12-07 `whatsapp_update { chat }` is also emitted when a WhatsApp Business label changes (`chat: ""` for a label itself).
