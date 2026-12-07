@@ -970,3 +970,8 @@ sit under the message they are on and can be added from the chat, and a WhatsApp
 ## WhatsApp: delete a message from the CRM (2026-12-07)
 A bin on each message (hover; always on touch) asks once and then hides it from the CRM chat — it stays on WhatsApp. A
 Super Admin still sees deleted messages, faded with "Deleted by X · time", and can Restore them.
+
+## WhatsApp: chat list filters (2026-12-07)
+A filter button beside the chat search: All, Unread, Waiting for us, No reply from them, First reply sent, Follow-up
+sent (narrowed to a step), No follow-up yet — each with its count, on top of the search. It filters the newest 300 chats
+the list loads.

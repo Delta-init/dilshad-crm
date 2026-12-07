@@ -4,7 +4,7 @@ import { Suspense, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { motion } from "framer-motion";
-import { ArrowLeft, History, Link2, Loader2, Maximize2, MessageCircle, Minimize2, Plus, Search, Smartphone, Unlink, UserPlus, Users, X } from "lucide-react";
+import { ArrowLeft, History, Link2, ListFilter, Loader2, Maximize2, MessageCircle, Minimize2, Plus, Search, Smartphone, Unlink, UserPlus, Users, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -31,6 +31,17 @@ import { ForwardDialog, SavedMessagesButton } from "@/components/whatsapp/Forwar
 ──────────────────────────────────────────────────────────────────────────── */
 
 const fmtPhone = (p: string) => (p ? `+${p}` : "");
+/** The chat list's filters (2026-12-07) — by what is unread, who spoke last, and which saved messages went. */
+const CHAT_FILTERS = [
+  { id: "all", label: "All", test: (_c: WAChat) => true },
+  { id: "unread", label: "Unread", test: (c: WAChat) => c.unread > 0 },
+  { id: "waiting", label: "Waiting for us", test: (c: WAChat) => c.last.direction === "in" },
+  { id: "noreply", label: "No reply from them", test: (c: WAChat) => c.last.direction === "out" },
+  { id: "first", label: "First reply sent", test: (c: WAChat) => !!c.firstReply },
+  { id: "followup", label: "Follow-up sent", test: (c: WAChat) => !!c.followups?.length },
+  { id: "nofollowup", label: "No follow-up yet", test: (c: WAChat) => !c.followups?.length },
+] as const;
+type ChatFilter = (typeof CHAT_FILTERS)[number]["id"];
 const STATUS: Record<string, { label: string; cls: string; dot: string }> = {
   connected: { label: "Linked", cls: "border-emerald-500/40 bg-emerald-500/10 text-emerald-500", dot: "bg-emerald-500" },
   qr_ready: { label: "Scan the QR", cls: "border-amber-500/40 bg-amber-500/10 text-amber-500", dot: "bg-amber-500" },
@@ -151,6 +162,24 @@ function SharePanel({ owner, owners }: { owner: WAOwner; owners: WAOwner[] }) {
 }
 
 /** Leads you may link a chat to or message — by name or number, as you type. */
+/** The filter of the chat list: a button beside the search, its choices with how many chats each has. */
+function ChatFilterBar({ filter, onFilter, counts }: { filter: ChatFilter; onFilter: (f: ChatFilter) => void; counts: number[] }) {
+  const on = filter !== "all";
+  return (
+    <Select value={filter} onValueChange={(v) => onFilter(v as ChatFilter)}>
+      <SelectTrigger aria-label="Filter chats" title="Filter chats"
+        className={cn("h-9 w-9 shrink-0 justify-center p-0 [&>svg:last-child]:hidden", on && "border-primary bg-primary/10 text-primary")}>
+        <ListFilter className="h-4 w-4" />
+      </SelectTrigger>
+      <SelectContent align="end">
+        {CHAT_FILTERS.map((f, i) => (
+          <SelectItem key={f.id} value={f.id}>{f.label} <span className="text-muted-foreground">({counts[i]})</span></SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
 function LeadSearch({ onPick, placeholder }: { onPick: (l: WALeadOption) => void; placeholder: string }) {
   const [q, setQ] = useState("");
   const [term, setTerm] = useState("");
@@ -213,6 +242,8 @@ function WhatsAppPage() {
     if (c) { setOwnerId(""); setChatId(c); }
   }, [params]);
   const [q, setQ] = useState("");
+  const [filter, setFilter] = useState<ChatFilter>("all");
+  const [fuStep, setFuStep] = useState(0);
   const [newNumber, setNewNumber] = useState<string | null>(null);
   const [draft, setDraft] = useState<WAChat | null>(null);          // a chat started from a lead, before its first message
   const [picking, setPicking] = useState<{ lead: WALeadOption; numbers: string[] } | null>(null);
@@ -313,7 +344,12 @@ function WhatsAppPage() {
   };
 
   const needle = q.trim().toLowerCase();
-  const shown = needle ? chats.filter((c) => [c.name, c.whatsappName, c.phone, c.lead?.name].some((v) => String(v || "").toLowerCase().includes(needle))) : chats;
+  const found = needle ? chats.filter((c) => [c.name, c.whatsappName, c.phone, c.lead?.name].some((v) => String(v || "").toLowerCase().includes(needle))) : chats;
+  // The filter, on top of the search; "Follow-up sent" can be narrowed to one step.
+  const steps = Array.from(new Set(found.flatMap((c) => c.followups ?? []))).sort((a, b) => a - b);
+  const step = filter === "followup" && steps.includes(fuStep) ? fuStep : 0;
+  const pass = CHAT_FILTERS.find((f) => f.id === filter)!.test;
+  const shown = found.filter((c) => pass(c) && (!step || !!c.followups?.includes(step)));
   const canSend = mine && !!chatsData?.canSend;
 
   // Not "Loading…" for ever when the server can't answer (restarting, a deploy half done): say so, and let them try again.
@@ -375,6 +411,7 @@ function WhatsAppPage() {
                     <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
                     <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search name or number" className="h-9 pl-8" />
                   </div>
+                  <ChatFilterBar filter={filter} onFilter={setFilter} counts={CHAT_FILTERS.map((f) => found.filter(f.test).length)} />
                   <Button variant="ghost" size="icon" className="h-9 w-9 shrink-0" onClick={toggleFull} title={full ? "Exit full screen" : "Full screen"} aria-label={full ? "Exit full screen" : "Full screen"}>
                     {full ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
                   </Button>
@@ -408,6 +445,23 @@ function WhatsAppPage() {
                 )}
               </div>
               <div className="min-h-0 flex-1 overflow-y-auto">
+                {filter === "followup" && steps.length > 1 && (
+                  <div className="flex flex-wrap items-center gap-1 border-b px-3 py-2 text-xs">
+                    <span className="text-muted-foreground">Step</span>
+                    {[0, ...steps].map((s) => (
+                      <button key={s} type="button" onClick={() => setFuStep(s)}
+                        className={cn("rounded-full border px-2 py-0.5 font-medium", step === s ? "border-primary bg-primary/10 text-primary" : "border-border text-muted-foreground hover:text-foreground")}>
+                        {s ? s : "Any"}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {filter !== "all" && (
+                  <p className="flex items-center justify-between border-b bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground">
+                    <span><span className="font-medium text-foreground">{CHAT_FILTERS.find((f) => f.id === filter)!.label}{step ? ` · step ${step}` : ""}</span> · {shown.length} of the newest {chats.length} chats</span>
+                    <button type="button" onClick={() => setFilter("all")} className="text-primary hover:underline">Clear</button>
+                  </p>
+                )}
                 {shown.length === 0 && <p className="p-6 text-center text-sm text-muted-foreground">{chats.length ? "No match" : mine && st.me.status !== "connected" ? "Link your WhatsApp to start" : "No chats yet"}</p>}
                 {shown.map((c) => (
                   <button key={c.chat} type="button" onClick={() => setChatId(c.chat)}
