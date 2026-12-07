@@ -1324,3 +1324,5 @@ A new close starts "Bonus given?" at yes with the course's bonus, marked "From t
   `DeletedLine` ("Deleted by X · time" + Restore) and a faded, dashed bubble for a deleted message.
 - 2026-12-07 `whatsapp/page.tsx` — `CHAT_FILTERS` + `ChatFilterBar` (a filter button beside the search, choices with
   counts), a step row under "Follow-up sent", and a "filter · n of the newest N chats · Clear" line.
+- 2026-12-07 `MessageEditors.tsx` — `StatusRulesEditor` (words → status, reason when Lost, "Try a message"); `matchRule`
+  takes any rule with `keywords`. `TeamWhatsAppTab` shows it with a "Status rules" chip.

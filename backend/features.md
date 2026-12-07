@@ -1021,3 +1021,12 @@ at Start; older rows filled the first time the list is opened), 25/50/100/200 a 
 `GET /whatsapp/chats` also answers, per chat, `firstReply` (the first reply went) and `followups` (which follow-up steps
 went) — sent by hand from the saved messages (`saved`) or automatically (`auto`; an old automatic one with no kind is a
 follow-up). Only our own messages count; deleted ones only for a Super Admin.
+
+## WhatsApp: status from their reply (2026-12-07)
+A team's **status rules** (`whatsapp_team_settings.statusRules`, saved with the rest by `PUT /whatsapp/followups/team/:teamId`):
+words or phrases → a status (`lost` + reason, `wrong_number`, `callback`, `pending_response`). When a lead's WhatsApp
+message matches (whole word or phrase, as keyword replies), `applyStatusRule` (followups.ts, called from `receive`) sets
+the status at once through `LeadService.updateLeadStatus` in the holder's name — only a lead still being worked (new,
+assigned, pending_response, followup, callback, not_connected, cnc, mia), never a student. Once per message
+(`whatsapp_status_hits`). The lead's log says it was automatic and which words did it; the holder gets a notification.
+Off by default; a screen that sends no `statusRules` leaves them as they were.

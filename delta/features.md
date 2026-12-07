@@ -975,3 +975,8 @@ Super Admin still sees deleted messages, faded with "Deleted by X · time", and 
 A filter button beside the chat search: All, Unread, Waiting for us, No reply from them, First reply sent, Follow-up
 sent (narrowed to a step), No follow-up yet — each with its count, on top of the search. It filters the newest 300 chats
 the list loads.
+
+## WhatsApp: status from their reply (2026-12-07)
+Teams → the team → WhatsApp → "Status from their reply": rules of words or phrases and the status they set (Lost with
+its reason, Wrong Number, Call Back, Pending Response), a switch, and "Try a message". Shown only once the server knows
+status rules.

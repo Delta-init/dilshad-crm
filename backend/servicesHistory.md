@@ -930,3 +930,5 @@ on the lead is marked done. `getUserLeadStats` also returns `meeting_done`.
   `setOutboxForCheck` (tests). `whatsapp/service.ts` — `applyAcks`, `applyReaction`, `sendReaction`, `noteCall`,
   `saveMedia` now exported; `receive` routes a reactionMessage to `applyReaction`; `keepSent` sets `ack: 2`.
   `followups.sendSavedMessage(..., via?)` — `SavedVia` lets the route hand the parts to the queue.
+- 2026-12-07 `services/whatsapp/followups.ts` — `applyStatusRule(ownerId, key, chat, messageId, text)` (a team's status
+  rules on an incoming message), `parseStatusRules`, `STATUS_RULE_STATUSES`; `matchKeyword` is generic over any rule with `keywords`.
