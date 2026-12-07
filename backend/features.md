@@ -1073,3 +1073,15 @@ A label put on (or taken off) a chat from the CRM is sent to WhatsApp under ever
 and its private id (LID), found from the kept message or the link's own mapping (`addressesOf` in labels.ts). It went
 under the last message's address only, and when the phone filed the chat under the other, the label showed in the CRM
 but not in the WhatsApp app. One address taken is enough; kept once here. Labels put on before this need re-adding.
+
+## WhatsApp labels: refusals caught, recheck with a report, hidden lists (2026-12-08)
+- **Refusals**: WhatsApp answers a refused settings change inside an otherwise fine reply, which the library never
+  reads — a refused label looked added, and left the link's copy of the settings out of line (the next label change
+  on the phone could then be missed). `watchRefusals` (labels.ts) reads the answer: a refused label is tried once more
+  after the settings are read afresh (`rereadSettings`), and is a plain 502 with WhatsApp's words if refused again —
+  never kept as added. An address kind (number / LID) WhatsApp refuses while it takes the other is not tried again
+  until the next recheck. Every refusal is logged (`[whatsapp label]`).
+- **Recheck** `POST /whatsapp/labels/sync` answers `{ labels, chats, newLabels, newChats, hidden, problems }`.
+- **Hidden labels**: WhatsApp tells its own chat lists (Favourites, Groups, Unread…) as labels; they are hidden by name
+  unless `whatsapp_labels.hidden` says otherwise (`POST /whatsapp/labels/hide { labelId, hidden }`). `/whatsapp/chats`
+  answers `labels` (shown) and `hiddenLabels`.

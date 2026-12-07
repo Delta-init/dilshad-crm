@@ -18,6 +18,11 @@ export interface IWhatsAppLabel {
   /** The lead status this label sets when it is put on a lead's chat (2026-12-07) — "": none; `lostReason` with "lost". */
   status?: string;
   lostReason?: string;
+  /**
+   * Kept out of the CRM's lists (2026-12-08). Unset: WhatsApp's own chat lists (Favourites, Groups, Unread…), which it
+   * tells as labels, are hidden by their name; set by hand from the Labels setup either way.
+   */
+  hidden?: boolean;
   updatedAt: Date;
 }
 const labelSchema = new Schema<IWhatsAppLabel>(
@@ -29,6 +34,7 @@ const labelSchema = new Schema<IWhatsAppLabel>(
     deleted: { type: Boolean, default: false },
     status: { type: String, default: "" },
     lostReason: { type: String, default: "" },
+    hidden: { type: Boolean },
   },
   { timestamps: { createdAt: false, updatedAt: true }, versionKey: false, collection: "whatsapp_labels" },
 );

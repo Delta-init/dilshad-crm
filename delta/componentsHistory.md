@@ -1331,3 +1331,4 @@ A new close starts "Bonus given?" at yes with the course's bonus, marked "From t
 - 2026-12-07 `ChatLabels.tsx` — `LabelPicker` rows carry a status picker (`LABEL_STATUS_OPTIONS`) once the server answers labels with `status`.
 - 2026-12-07 `waUi.tsx` — `InfoButton`, `RevokedLine`, `DeleteButton` with two choices; `MessageActions.onRevoke`.
   `whatsapp/page.tsx` — `ChatFilterBar` is a multi-select popover (`filters: string[]`), three "today" filters.
+- 2026-12-08 `ChatLabels.tsx` — `LabelSetup` dialog (recheck + report, status per label, show/hide), `StatusSelect` shared with `LabelPicker`. `whatsapp/page.tsx` shows it beside `ChatFilterBar`.

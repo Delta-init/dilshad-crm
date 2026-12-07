@@ -50,6 +50,8 @@ export interface WALabel {
   id: string; name: string; color: number;
   /** The lead status it sets when put on a lead's chat ("" none; absent from an older server), and why for "lost". */
   status?: string; lostReason?: string;
+  /** Kept out of the CRM's lists (WhatsApp's own chat lists, or hidden by hand) — only the Labels setup shows these. */
+  hidden?: boolean;
 }
 export interface WAChat {
   chat: string; phone: string; name: string; whatsappName: string; lead: WALead | null;
@@ -138,7 +140,7 @@ export function useWhatsAppStatus(enabled = true) {
 export function useWhatsAppChats(ownerId: string) {
   return useQuery({
     queryKey: ["whatsapp", "chats", ownerId],
-    queryFn: async () => data<{ ownerId: string; canSend: boolean; labels?: WALabel[]; chats: WAChat[] }>(await api.get("/whatsapp/chats", { params: { ownerId } })),
+    queryFn: async () => data<{ ownerId: string; canSend: boolean; labels?: WALabel[]; hiddenLabels?: WALabel[]; chats: WAChat[] }>(await api.get("/whatsapp/chats", { params: { ownerId } })),
     enabled: !!ownerId,
     // A new message refreshes these at once over the socket (whatsapp_message); this is only the fallback.
     refetchInterval: 30_000,
@@ -275,6 +277,9 @@ export function useWhatsAppReact() {
   });
 }
 
+/** What a recheck of the labels found (`newLabels` … `problems` absent from an older server). */
+export interface WALabelReport { labels: number; chats: number; newLabels?: number; newChats?: number; hidden?: number; problems?: string[] }
+
 /** WhatsApp Business labels: put one on a chat or take it off (on the phone too), and load the ones already on the phone. */
 export function useWhatsAppLabels() {
   const refresh = useRefresh();
@@ -288,7 +293,12 @@ export function useWhatsAppLabels() {
       onSettled: () => { void refresh(); },
     }),
     sync: useMutation({
-      mutationFn: async () => data<{ labels: number; chats: number }>(await api.post("/whatsapp/labels/sync", as())),
+      mutationFn: async () => data<WALabelReport>(await api.post("/whatsapp/labels/sync", as())),
+      onSettled: () => { void refresh(); },
+    }),
+    /** Keep a label out of the CRM's lists, or bring it back. WhatsApp is not touched. */
+    hide: useMutation({
+      mutationFn: async (v: { labelId: string; hidden: boolean }) => data<{ labelId: string }>(await api.post("/whatsapp/labels/hide", { ...v, ...as() })),
       onSettled: () => { void refresh(); },
     }),
   };

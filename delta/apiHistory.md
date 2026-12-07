@@ -1573,3 +1573,4 @@ Removed: `useUpdateCallNotConnected`, `useUpdateCallCount` (the counts come from
 - 2026-12-07 `useWhatsApp.ts` — `WALabel.status?` / `lostReason?`; `useWhatsAppLabels().map` → `POST /whatsapp/labels/map`.
 - 2026-12-07 `useWhatsApp.ts` — `WAMessage.revoked?` / `ackAt?` / `history?`; `WAChat.labelToday?` / `statusToday?` / `leadToday?`;
   `useWhatsAppDeleteMessage().revoke` → `POST /whatsapp/messages/:id/revoke`.
+- 2026-12-08 `useWhatsApp.ts` — `WALabel.hidden?`, `WALabelReport`, chats answer `hiddenLabels`; `useWhatsAppLabels().hide` → `POST /whatsapp/labels/hide`; `sync` returns the report.
