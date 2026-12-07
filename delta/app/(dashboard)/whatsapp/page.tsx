@@ -22,7 +22,7 @@ import { RecentFollowups } from "@/components/whatsapp/RecentFollowups";
 import { FollowupsPanel } from "@/components/whatsapp/FollowupsPanel";
 import { ChatLeadStatus } from "@/components/whatsapp/ChatLeadStatus";
 import { ChatTools, StudentBadge } from "@/components/whatsapp/ChatTools";
-import { LabelChips, LabelPicker } from "@/components/whatsapp/ChatLabels";
+import { LabelChips, LabelPicker, LabelSetup } from "@/components/whatsapp/ChatLabels";
 import { ForwardDialog, SavedMessagesButton } from "@/components/whatsapp/ForwardAndSaved";
 
 /* ────────────────────────────────────────────────────────────────────────────
@@ -448,6 +448,8 @@ function WhatsAppPage() {
                   </div>
                   <ChatFilterBar filters={filters} onFilters={setFilters} counts={CHAT_FILTERS.map((f) => found.filter(f.test).length)}
                     labels={labels.map((l) => ({ ...l, count: found.filter((c) => c.labels?.includes(l.id)).length }))} />
+                  <LabelSetup labels={labels} hidden={chatsData?.hiddenLabels ?? []} canEdit={canSend}
+                    counts={Object.fromEntries(labels.map((l) => [l.id, chats.filter((c) => c.labels?.includes(l.id)).length]))} />
                   <Button variant="ghost" size="icon" className="h-9 w-9 shrink-0" onClick={toggleFull} title={full ? "Exit full screen" : "Full screen"} aria-label={full ? "Exit full screen" : "Full screen"}>
                     {full ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
                   </Button>

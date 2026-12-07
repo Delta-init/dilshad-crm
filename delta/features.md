@@ -1002,3 +1002,9 @@ Response, Not Connected, CNC, MIA). A label with a status moves the lead to it w
 - Delete offers "Delete from the CRM" and, on one of ours within two days, "Delete for everyone" (asks once more; cannot
   be undone). Others then see "This message was deleted"; a Super Admin still reads it, tagged "Deleted for everyone by X".
 - The unread count drops when the chat is answered or read on the phone.
+
+## WhatsApp: Labels setup (2026-12-08)
+A setup button beside the chat filter opens every label of the WhatsApp: chats per label, the lead status it sets,
+show/hide in the CRM, and "Recheck labels" (reads them all from the phone again and says what it found or what
+WhatsApp refused). WhatsApp's own lists (Favourites, Groups) are hidden. A label WhatsApp refuses now shows an error
+instead of looking added.

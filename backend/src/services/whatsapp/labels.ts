@@ -82,19 +82,31 @@ export async function setLabelStatus(ownerId: string, labelId: string, status: s
   emitToUser(ownerId, "whatsapp_update", { chat: "" });
 }
 
-export type LabelView = { id: string; name: string; color: number; status: string; lostReason: string };
-/** The account's labels (not the deleted ones), by name. */
-export async function labelsOf(ownerId: string): Promise<LabelView[]> {
+/** WhatsApp's own chat lists, which it tells a linked device as labels — not ones to put on a chat. */
+const BUILT_IN_LIST = /^(unread|favou?rites|groups|communities|drafts)$/i;
+const isHidden = (d: { name?: string; hidden?: boolean }) => (typeof d.hidden === "boolean" ? d.hidden : BUILT_IN_LIST.test(String(d.name ?? "").trim()));
+
+export type LabelView = { id: string; name: string; color: number; status: string; lostReason: string; hidden: boolean };
+/** The account's labels (not the deleted ones), by name — the hidden ones too when `all`. */
+export async function labelsOf(ownerId: string, all = false): Promise<LabelView[]> {
   if (!Types.ObjectId.isValid(ownerId)) return [];
   const docs = await WhatsAppLabel.find({ owner: oid(ownerId), deleted: { $ne: true } }).lean();
-  return docs.map((d) => ({ id: d.labelId, name: d.name || `Label ${d.labelId}`, color: d.color ?? 0, status: d.status ?? "", lostReason: d.lostReason ?? "" }))
+  return docs.map((d) => ({ id: d.labelId, name: d.name || `Label ${d.labelId}`, color: d.color ?? 0, status: d.status ?? "", lostReason: d.lostReason ?? "", hidden: isHidden(d) }))
+    .filter((l) => all || !l.hidden)
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+}
+
+/** A label kept out of the CRM's lists, or brought back (the Labels setup). Nothing changes on WhatsApp. */
+export async function setLabelHidden(ownerId: string, labelId: string, hidden: boolean): Promise<void> {
+  const done = await WhatsAppLabel.updateOne({ owner: oid(ownerId), labelId, deleted: { $ne: true } }, { $set: { hidden } });
+  if (!done.matchedCount) throw new WhatsAppError("No such label on this WhatsApp", 404);
+  emitToUser(ownerId, "whatsapp_update", { chat: "" });
 }
 
 /** Which labels each chat carries: asked by the CRM's chat, or by WhatsApp's own id of it (a private-id chat). */
 export async function chatLabelsOf(ownerId: string): Promise<(chat: string, jid?: string) => string[]> {
   if (!Types.ObjectId.isValid(ownerId)) return () => [];
-  const live = new Set((await WhatsAppLabel.find({ owner: oid(ownerId), deleted: { $ne: true } }).select("labelId").lean()).map((l) => l.labelId));
+  const live = new Set((await labelsOf(ownerId)).map((l) => l.id));
   const by = new Map<string, Set<string>>();
   for (const a of await WhatsAppChatLabel.find({ owner: oid(ownerId) }).select("jid chat labelId").lean()) {
     if (!live.has(a.labelId)) continue;
@@ -135,9 +147,65 @@ async function addressesOf(sock: NonNullable<ReturnType<typeof socketOf>>, chat:
   return [...out];
 }
 
+type Sock = NonNullable<ReturnType<typeof socketOf>>;
+type Node = { tag?: string; attrs?: Record<string, string>; content?: unknown };
+const kids = (n: Node | undefined, tag: string): Node[] => (Array.isArray(n?.content) ? (n!.content as Node[]).filter((c) => c?.tag === tag) : []);
+
+/**
+ * WhatsApp's answers to changes of the account's settings, watched while something is sent (2026-12-08). It answers a
+ * refused change inside an otherwise fine reply (`<collection type="error">`), which the library never reads — so a
+ * refused label looked added here, and left the link's copy of the settings one step out of line, which then lost the
+ * next change made on the phone. `stop()` gives what was refused, in WhatsApp's own words.
+ */
+function watchRefusals(sock: Sock): { stop: () => string[] } {
+  const ws = (sock as unknown as { ws?: { on?: (e: string, f: (n: Node) => void) => void; off?: (e: string, f: (n: Node) => void) => void } }).ws;
+  const found: string[] = [];
+  const on = (frame: Node) => {
+    if (frame?.tag !== "iq") return;
+    for (const sync of kids(frame, "sync")) for (const c of kids(sync, "collection")) {
+      if (c.attrs?.type !== "error") continue;
+      const e = kids(c, "error")[0]?.attrs ?? {};
+      found.push(`${c.attrs?.name ?? "settings"}${e.code ? ` ${e.code}` : ""}${e.text ? ` ${e.text}` : ""}`);
+    }
+  };
+  ws?.on?.("frame", on);
+  return { stop: () => { ws?.off?.("frame", on); return found; } };
+}
+
+const syncing = new Set<string>();
+type Collection = "regular" | "regular_high" | "regular_low";
+/**
+ * The account's settings read from WhatsApp again from the start — every label and the chats it is on, as when a phone
+ * is first linked. While it runs the labels told are old ones: they move no lead. Gives what WhatsApp refused.
+ */
+async function rereadSettings(ownerId: string, sock: Sock, names: readonly Collection[]): Promise<string[]> {
+  if (syncing.has(ownerId)) throw new WhatsAppError("Already loading the labels — a moment", 409);
+  syncing.add(ownerId);
+  const watch = watchRefusals(sock);
+  try {
+    await sock.authState.keys.set({ "app-state-sync-version": Object.fromEntries(names.map((n) => [n, null])) } as never);
+    await sock.resyncAppState(names, true);
+    // The events land a moment after the read.
+    await new Promise((r) => setTimeout(r, SETTLE_MS));
+    return watch.stop();
+  } catch (err) {
+    watch.stop();
+    throw new WhatsAppError(`WhatsApp didn't send the labels: ${err instanceof Error ? err.message : String(err)}`, 502);
+  } finally { syncing.delete(ownerId); }
+}
+let SETTLE_MS = 1500;
+/** For the checks: no waiting. */
+export const setSettleForCheck = (ms: number) => { SETTLE_MS = ms; };
+
+/** The kind of address ("lid" / "pn") WhatsApp refused a label under, per account: not tried again while the server runs. */
+const refusedForms = new Map<string, Set<string>>();
+const formOf = (jid: string) => (/@lid$/.test(jid) ? "lid" : "pn");
+
 /**
  * A label put on a chat (or taken off) from the CRM: done on WhatsApp itself — so on the phone too — then kept here.
- * It goes under every address of the chat (addressesOf); enough that WhatsApp takes one.
+ * It goes under every address of the chat (addressesOf); enough that WhatsApp takes one. WhatsApp's answer is read
+ * (watchRefusals): a refused change is tried once more after the settings are read afresh, and said plainly if it is
+ * refused again — never shown as done.
  */
 export async function setChatLabel(ownerId: string, chat: string, labelId: string, on: boolean): Promise<void> {
   const sock = socketOf(ownerId);
@@ -145,19 +213,47 @@ export async function setChatLabel(ownerId: string, chat: string, labelId: strin
   const label = await WhatsAppLabel.findOne({ owner: oid(ownerId), labelId, deleted: { $ne: true } }).lean();
   if (!label) throw new WhatsAppError("No such label on this WhatsApp", 404);
   const last = await WhatsAppMessage.findOne({ owner: oid(ownerId), chat }).sort({ at: -1, _id: -1 }).select("jid").lean<{ jid?: string } | null>();
-  const jids = await addressesOf(sock, chat, last?.jid ?? "");
-  if (!jids.length) throw new WhatsAppError("No such chat", 404);
-  const taken: string[] = []; let why = "";
-  for (const jid of jids) {
+  const all = await addressesOf(sock, chat, last?.jid ?? "");
+  if (!all.length) throw new WhatsAppError("No such chat", 404);
+  const skip = refusedForms.get(ownerId);
+  const jids = skip?.size && all.some((j) => !skip.has(formOf(j))) ? all.filter((j) => !skip.has(formOf(j))) : all;
+
+  const send = async (jid: string): Promise<{ ok: boolean; refused?: boolean; why?: string }> => {
+    const watch = watchRefusals(sock);
     try {
       if (on) await sock.addChatLabel(jid, labelId); else await sock.removeChatLabel(jid, labelId);
-      taken.push(jid);
-    } catch (err) { why = err instanceof Error ? err.message : String(err); }
+    } catch (err) { watch.stop(); return { ok: false, why: err instanceof Error ? err.message : String(err) }; }
+    const refused = watch.stop();
+    return refused.length ? { ok: false, refused: true, why: refused.join("; ") } : { ok: true };
+  };
+  // A refusal leaves the link's copy of the settings out of line: read afresh before anything else is sent.
+  const heal = () => rereadSettings(ownerId, sock, ["regular"]).catch((err) => { console.warn("[whatsapp label] settings not re-read", err instanceof Error ? err.message : err); return []; });
+
+  const taken: string[] = [], refusedJids: string[] = []; let why = "", retried = false;
+  for (const jid of jids) {
+    let r = await send(jid);
+    if (r.refused) {
+      console.warn(`[whatsapp label] WhatsApp refused ${on ? "adding" : "removing"} label ${labelId} (${formOf(jid)} address): ${r.why}`);
+      await heal();
+      if (!retried) {
+        retried = true;
+        r = await send(jid);
+        if (r.refused) { console.warn(`[whatsapp label] refused again after re-reading the settings: ${r.why}`); await heal(); }
+      }
+    }
+    if (r.ok) taken.push(jid); else { why = r.why ?? why; if (r.refused) refusedJids.push(jid); }
   }
-  if (!taken.length) throw new WhatsAppError(`WhatsApp didn't take the label: ${why}`, 502);
+  // What the library took for done but WhatsApp refused is not kept here.
+  if (on && refusedJids.length) await WhatsAppChatLabel.deleteMany({ owner: oid(ownerId), labelId, jid: { $in: refusedJids } });
+  if (!taken.length) {
+    emitToUser(ownerId, "whatsapp_update", { chat });
+    throw new WhatsAppError(refusedJids.length ? `WhatsApp refused the label (${why}). Recheck the labels in Labels setup and try again.` : `WhatsApp didn't take the label: ${why}`, 502);
+  }
+  // An address WhatsApp refuses while it takes the other is not tried again.
+  if (refusedJids.length) refusedForms.set(ownerId, new Set([...(skip ?? []), ...refusedJids.map(formOf)]));
   if (!on) {
     // Off under every address it may have been kept by.
-    await WhatsAppChatLabel.deleteMany({ owner: oid(ownerId), labelId, $or: [{ jid: { $in: jids } }, { chat }] });
+    await WhatsAppChatLabel.deleteMany({ owner: oid(ownerId), labelId, $or: [{ jid: { $in: all } }, { chat }] });
     emitToUser(ownerId, "whatsapp_update", { chat });
     return;
   }
@@ -166,28 +262,21 @@ export async function setChatLabel(ownerId: string, chat: string, labelId: strin
   await WhatsAppChatLabel.updateOne({ owner: oid(ownerId), jid: taken[0]!, labelId }, { $set: { chat } });
 }
 
-const syncing = new Set<string>();
+export type LabelReport = { labels: number; chats: number; newLabels: number; newChats: number; hidden: number; problems: string[] };
 /**
- * The labels made before this was built (or before the link): the account's settings are asked of WhatsApp again from
- * the start, which tells every label and the chats it is on — as it does when a phone is first linked. On request only.
+ * Recheck (2026-12-08; was "Load labels from the phone"): every label and the chats it is on, asked of WhatsApp again
+ * from the start — the ones made before the link, and any a refused change made the link miss. Says what it found.
  */
-export async function syncLabels(ownerId: string): Promise<{ labels: number; chats: number }> {
+export async function syncLabels(ownerId: string): Promise<LabelReport> {
   const sock = socketOf(ownerId);
   if (!sock) throw new WhatsAppError("Your WhatsApp isn't linked right now — link it and try again", 409);
-  if (syncing.has(ownerId)) throw new WhatsAppError("Already loading the labels — a moment", 409);
-  syncing.add(ownerId);
-  try {
-    const names = ["regular", "regular_high", "regular_low"] as const;
-    // Read from the beginning, not from where the link has got to.
-    await sock.authState.keys.set({ "app-state-sync-version": Object.fromEntries(names.map((n) => [n, null])) } as never);
-    await sock.resyncAppState(names, true);
-  } catch (err) {
-    syncing.delete(ownerId);
-    throw new WhatsAppError(`WhatsApp didn't send the labels: ${err instanceof Error ? err.message : String(err)}`, 502);
-  }
-  // The events land a moment after the read — still the phone's old labels, which move no lead.
-  await new Promise((r) => setTimeout(r, 1500));
-  syncing.delete(ownerId);
   const owner = oid(ownerId);
-  return { labels: await WhatsAppLabel.countDocuments({ owner, deleted: { $ne: true } }), chats: (await WhatsAppChatLabel.distinct("jid", { owner })).length };
+  const count = async () => ({ labels: await WhatsAppLabel.countDocuments({ owner, deleted: { $ne: true } }), chats: (await WhatsAppChatLabel.distinct("jid", { owner })).length });
+  const before = await count();
+  const problems = await rereadSettings(ownerId, sock, ["regular", "regular_high", "regular_low"]);
+  if (problems.length) console.warn(`[whatsapp label] recheck: WhatsApp refused ${problems.join("; ")}`);
+  refusedForms.delete(ownerId);
+  const after = await count();
+  const all = await labelsOf(ownerId, true);
+  return { labels: all.filter((l) => !l.hidden).length, chats: after.chats, newLabels: Math.max(0, after.labels - before.labels), newChats: Math.max(0, after.chats - before.chats), hidden: all.filter((l) => l.hidden).length, problems };
 }

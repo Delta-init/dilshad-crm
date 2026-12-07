@@ -27,7 +27,7 @@ import {
   connect, contactNames, disconnect, fetchOlder, fetchOlderForAll, forwardMessage, LABEL, rememberLead, intlNumbers, leadsByKey, mediaPath, realMime, revokeMessage, sendFile, sendReaction, sendText, status, toIntl, whatsappEnabled, WhatsAppError,
 } from "../services/whatsapp/service.js";
 import { newBatch, pendingIn, queueFile, queueText, removeQueued, retryQueued } from "../services/whatsapp/outbox.js";
-import { chatLabelsOf, chatsLabelledSince, labelsOf, setChatLabel, setLabelStatus, syncLabels } from "../services/whatsapp/labels.js";
+import { chatLabelsOf, chatsLabelledSince, labelsOf, setChatLabel, setLabelHidden, setLabelStatus, syncLabels } from "../services/whatsapp/labels.js";
 import { emitToUser } from "../socket.js";
 import type { AuthenticatedRequest } from "../types/index.js";
 import { sendError, sendSuccess } from "../utils/response.js";
@@ -381,6 +381,7 @@ router.get("/chats", checkPermission("whatsapp", "view"), async (req: Authentica
     const students = await studentKeys(rows.map((r) => r.last.key ?? ""));
     // WhatsApp Business labels (2026-12-07): the account's own, and which each chat carries.
     const labelsOn = await chatLabelsOf(owner);
+    const allLabels = await labelsOf(owner, true);
     const dayStart = new Date(`${new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Dubai" })}T00:00:00+04:00`);
     const labelledToday = await chatsLabelledSince(owner, dayStart);
     const leadIds = [...leads.values()].map((l) => new Types.ObjectId(l.id));
@@ -389,7 +390,9 @@ router.get("/chats", checkPermission("whatsapp", "view"), async (req: Authentica
     const leadToday = await idsOf({ createdAt: { $gte: dayStart } });
     sendSuccess(res, "Chats", {
       ownerId: owner,
-      labels: await labelsOf(owner),
+      labels: allLabels.filter((l) => !l.hidden),
+      // Kept out of the lists (WhatsApp's own chat lists, or hidden by hand) — for the Labels setup only.
+      hiddenLabels: allLabels.filter((l) => l.hidden),
       canSend: (owner === await phoneOf(req) || isSuperAdmin(req.user!.role ?? null)) && canWhatsApp(viewer(req), "create") && status(owner).status === "connected",
       chats: rows.map((r) => {
         const lead = leads.get(String(leadOf(r) ?? "")) ?? null;
@@ -751,6 +754,18 @@ router.post("/labels/map", checkPermission("whatsapp", "create"), async (req: Au
     const phone = await sendPhone(req, res);
     if (!phone) return;
     await setLabelStatus(phone, labelId, str(req.body.status, 40), str(req.body?.lostReason, 40));
+    sendSuccess(res, "Saved", { labelId });
+  } catch (err) { fail(res, next, err); }
+});
+
+/** POST /whatsapp/labels/hide { labelId, hidden } — a label kept out of the CRM's lists, or brought back. WhatsApp is not touched. */
+router.post("/labels/hide", checkPermission("whatsapp", "create"), async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const labelId = str(req.body?.labelId, 40);
+    if (!labelId || typeof req.body?.hidden !== "boolean") { sendError(res, "labelId and hidden are required", 400); return; }
+    const phone = await sendPhone(req, res);
+    if (!phone) return;
+    await setLabelHidden(phone, labelId, req.body.hidden);
     sendSuccess(res, "Saved", { labelId });
   } catch (err) { fail(res, next, err); }
 });
