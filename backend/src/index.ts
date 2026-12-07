@@ -22,6 +22,7 @@ import { startCallSyncWorker } from "./services/callSyncService.js";
 import { startWhatsApp } from "./services/whatsapp/service.js";
 import { startWhatsAppFollowups } from "./services/whatsapp/followups.js";
 import { startWhatsAppCampaigns } from "./services/whatsapp/campaigns.js";
+import { startWhatsAppOutbox } from "./services/whatsapp/outbox.js";
 
 const app = express();
 
@@ -69,6 +70,8 @@ const start = async () => {
       startWhatsAppFollowups();
       // WhatsApp campaigns: two messages, a two-minute wait, the next two — nothing until a Super Admin starts one.
       startWhatsAppCampaigns();
+      // The WhatsApp send queue: what a restart caught mid-send is marked, never sent blind; the rest goes once its WhatsApp is up.
+      void startWhatsAppOutbox().catch((err) => console.error("[whatsapp queue] not started", err instanceof Error ? err.message : err));
       startReminderScheduler();
       startSplitScheduler();
       startFollowupWarningScheduler();

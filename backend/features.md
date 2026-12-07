@@ -994,3 +994,17 @@ paused campaign, by hand: outside the pace, hours and daily limit, 5 s between t
 **The list's filters** (2026-11-29, later): `GET /:id/sends?status=&q=&code=&from=&to=&page=&limit=` — search (name or
 number), country code, the Dubai days the person first wrote to the sender between (`firstMessageAt`, kept on each row
 at Start; older rows filled the first time the list is opened), 25/50/100/200 a page.
+
+## WhatsApp send queue, ticks, reactions, calls (2026-12-07)
+- **Send queue** (`whatsapp_outbox`, `services/whatsapp/outbox.ts`): a person's send (typed, a file, a saved message or
+  whole group, a forward) is queued and answered at once; one worker per WhatsApp sends in order, a group's parts a few
+  seconds apart. Sent rows leave the queue (the message is in `whatsapp_messages` as before); one that fails stays
+  "failed" with why, and the later parts of its group with it. `GET /whatsapp/messages` appends what waits / didn't go.
+  `POST /whatsapp/outbox/:id/retry`, `DELETE /whatsapp/outbox/:id`. A restart marks mid-send rows failed (never sent
+  twice) and rows that waited over 10 minutes; the rest go when the WhatsApp is back up. Automatic messages
+  (follow-ups, first/keyword replies, campaigns) and New chat still send directly.
+- **Ticks**: `ack` on our messages (2 sent, 3 delivered, 4 read, 5 played) from WhatsApp's `messages.update`; only forward.
+- **Reactions**: kept on the message they are about (`reactions`, one per side) instead of a "(reaction)" line;
+  `POST /whatsapp/react { messageId, emoji }` sends yours ("" removes it).
+- **Calls**: a WhatsApp call to the number is a line in its chat (`call`, messageId `call:<id>`): ringing → answered on
+  the phone / declined / missed. A missed one is unread and pushed. Nothing is answered from the CRM.

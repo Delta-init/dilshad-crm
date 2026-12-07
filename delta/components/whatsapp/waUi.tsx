@@ -1,7 +1,7 @@
 "use client";
 
 import { Fragment, useEffect, useRef, useState, type ClipboardEvent, type ChangeEvent, type ReactNode } from "react";
-import { FileText, Forward, Loader2, Mic, Paperclip, SendHorizontal, Smile, Trash2, X } from "lucide-react";
+import { Check, CheckCheck, Clock, FileText, Forward, Loader2, Mic, Paperclip, RotateCcw, SendHorizontal, Smile, SmilePlus, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -59,6 +59,7 @@ function Media({ media }: { media: WAMedia | null }) {
 
 /** Who sent it, for the line under a message: automatic (which), a saved message picked (which), or the person. */
 function sentLine(m: WAMessage, out: boolean): string {
+  if (m.pending === "queued") return "Waiting to send · ";
   if (m.pending === "sending") return "Sending… · ";
   if (m.pending === "failed") return `Not sent — ${m.failedReason || "try again"} · `;
   if (m.auto) return m.auto.kind === "first_reply" ? `Auto first reply · ${m.auto.step} of ${m.auto.of} · `
@@ -78,8 +79,76 @@ function ForwardButton({ onClick, out }: { onClick: () => void; out: boolean }) 
   );
 }
 
-export function MessageBubble({ m, onForward }: { m: WAMessage; onForward?: (m: WAMessage) => void }) {
+/** What a chat's messages can do, where the reader may: forward, react, and — one that didn't go — send again or remove. */
+export interface MessageActions {
+  onForward?: (m: WAMessage) => void;
+  onReact?: (m: WAMessage, emoji: string) => void;
+  onRetry?: (m: WAMessage) => void;
+  onRemove?: (m: WAMessage) => void;
+}
+
+/** The ticks on one of ours, as on WhatsApp: one sent, two delivered, two blue read. Nothing where WhatsApp never said. */
+function Ticks({ m }: { m: WAMessage }) {
+  if (m.direction !== "out" || m.pending) return m.pending === "queued" ? <Clock className="ml-1 inline h-3 w-3 align-[-2px]" aria-label="Waiting to send" /> : null;
+  if (!m.ack || m.ack < 2) return null;
+  if (m.ack === 2) return <Check className="ml-1 inline h-3.5 w-3.5 align-[-3px]" aria-label="Sent" />;
+  return <CheckCheck className={cn("ml-1 inline h-3.5 w-3.5 align-[-3px]", m.ack >= 4 && "text-sky-500 opacity-100")} aria-label={m.ack >= 4 ? "Read" : "Delivered"} />;
+}
+
+const QUICK_REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
+
+/** React to a message — shown on hover, and always on a touch screen. Your own reaction pressed again takes it off. */
+function ReactButton({ m, out, onReact }: { m: WAMessage; out: boolean; onReact: (m: WAMessage, emoji: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const mine = m.reactions?.find((r) => r.from === "me")?.emoji ?? "";
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button type="button" aria-label="React" title="React"
+          className={cn("self-center rounded-full bg-background/80 p-1.5 text-muted-foreground shadow-sm hover:text-foreground [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100",
+            open && "!opacity-100", out ? "order-first mr-1" : "ml-1")}>
+          <SmilePlus className="h-3.5 w-3.5" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent side="top" align="center" className="flex w-auto gap-1 p-1.5">
+        {QUICK_REACTIONS.map((e) => (
+          <button key={e} type="button" onClick={() => { onReact(m, mine === e ? "" : e); setOpen(false); }}
+            className={cn("rounded-full px-1.5 py-0.5 text-xl leading-none hover:bg-muted", mine === e && "bg-primary/15 ring-1 ring-primary/40")}
+            aria-label={mine === e ? `Remove ${e}` : `React ${e}`}>{e}</button>
+        ))}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/** The reactions on a message, under its bubble. */
+function Reactions({ m, out }: { m: WAMessage; out: boolean }) {
+  if (!m.reactions?.length) return null;
+  return (
+    <div className={cn("-mt-1.5 flex gap-1 px-2", out ? "justify-end" : "justify-start")}>
+      {m.reactions.map((r) => (
+        <span key={r.from} title={r.from === "me" ? "Your reaction" : "Their reaction"}
+          className="rounded-full border border-border bg-background px-1.5 py-0.5 text-sm leading-none shadow-sm">{r.emoji}</span>
+      ))}
+    </div>
+  );
+}
+
+/** Under one that didn't go: send it again, or take it out of the queue. */
+function FailedActions({ m, onRetry, onRemove }: { m: WAMessage; onRetry?: (m: WAMessage) => void; onRemove?: (m: WAMessage) => void }) {
+  if (m.pending !== "failed" || !m.outboxId || (!onRetry && !onRemove)) return null;
+  return (
+    <div className="mt-1 flex justify-end gap-3 text-[11px] font-medium">
+      {onRetry && <button type="button" onClick={() => onRetry(m)} className="flex items-center gap-1 text-primary hover:underline"><RotateCcw className="h-3 w-3" />Send again</button>}
+      {onRemove && <button type="button" onClick={() => onRemove(m)} className="flex items-center gap-1 text-muted-foreground hover:underline"><Trash2 className="h-3 w-3" />Remove</button>}
+    </div>
+  );
+}
+
+export function MessageBubble({ m, onForward, onReact, onRetry, onRemove }: { m: WAMessage } & MessageActions) {
   const out = m.direction === "out";
+  // What can be done to it: nothing while it hasn't gone, and a call is only a line.
+  const live = !m.pending && !m.call;
   const label = m.media && ["📷 Photo", "🎥 Video", "🎵 Audio", "🎤 Voice note", "🔖 Sticker"].includes(m.body);
   if (m.media?.type === "sticker" && m.media.url) {
     // A sticker stands on its own, as on WhatsApp: no bubble, its time underneath.
@@ -88,18 +157,22 @@ export function MessageBubble({ m, onForward }: { m: WAMessage; onForward?: (m: 
         <div className={cn("flex max-w-[78%] flex-col", out ? "items-end" : "items-start")}>
           <Media media={m.media} />
           <span className="mt-0.5 rounded-md bg-background/80 px-1.5 text-[10px] text-muted-foreground">
-            {out && m.sentByName ? `${m.sentByName} · ` : ""}{time(m.at)}
+            {out && m.sentByName ? `${m.sentByName} · ` : ""}{time(m.at)}<Ticks m={m} />
           </span>
+          <Reactions m={m} out={out} />
         </div>
-        {onForward && !m.pending && <ForwardButton out={out} onClick={() => onForward(m)} />}
+        {onForward && live && <ForwardButton out={out} onClick={() => onForward(m)} />}
+        {onReact && live && <ReactButton m={m} out={out} onReact={onReact} />}
       </div>
     );
   }
   return (
     <div className={cn("group flex", out ? "justify-end" : "justify-start")}>
+     <div className="flex max-w-[78%] flex-col">
       <div className={cn(
-        "max-w-[78%] rounded-2xl px-3 py-2 text-sm shadow-sm",
-        m.pending === "sending" && "opacity-70",
+        "rounded-2xl px-3 py-2 text-sm shadow-sm",
+        (m.pending === "sending" || m.pending === "queued") && "opacity-70",
+        m.call?.status === "missed" && "font-medium text-rose-700 dark:text-rose-300",
         m.pending === "failed" && "ring-1 ring-rose-400",
         out ? "rounded-br-md bg-[#d9fdd3] text-slate-900 dark:bg-emerald-900/70 dark:text-emerald-50" : "rounded-bl-md bg-white text-slate-900 dark:bg-zinc-800 dark:text-zinc-100",
       )}>
@@ -107,20 +180,23 @@ export function MessageBubble({ m, onForward }: { m: WAMessage; onForward?: (m: 
         <Media media={m.media} />
         {!label && m.body && <p className="whitespace-pre-wrap break-words">{m.body}</p>}
         <p className={cn("mt-0.5 text-right text-[10px]", m.pending === "failed" ? "font-medium text-rose-600" : "opacity-60")}>
-          {sentLine(m, out)}{time(m.at)}
+          {sentLine(m, out)}{time(m.at)}<Ticks m={m} />
         </p>
       </div>
-      {onForward && !m.pending && <ForwardButton out={out} onClick={() => onForward(m)} />}
+      <Reactions m={m} out={out} />
+      <FailedActions m={m} onRetry={onRetry} onRemove={onRemove} />
+     </div>
+      {onForward && live && <ForwardButton out={out} onClick={() => onForward(m)} />}
+      {onReact && live && <ReactButton m={m} out={out} onReact={onReact} />}
     </div>
   );
 }
 
 /** A chat's messages, with a line for each day, kept scrolled to the newest. */
-export function Thread({ messages = [], empty = "No messages yet", className = "", onForward }: {
+export function Thread({ messages = [], empty = "No messages yet", className = "", onForward, onReact, onRetry, onRemove }: {
   messages?: WAMessage[]; empty?: string; className?: string;
   /** Forward on each message — where the reader has a linked WhatsApp of their own to send it from. */
-  onForward?: (m: WAMessage) => void;
-}) {
+} & MessageActions) {
   const end = useRef<HTMLDivElement>(null);
   const last = messages[messages.length - 1]?.id;
   useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [last]);
@@ -132,7 +208,7 @@ export function Thread({ messages = [], empty = "No messages yet", className = "
           {dayOf(m.at) !== dayOf(messages[i - 1]?.at) && (
             <div className="flex justify-center"><span className="rounded-md bg-background/90 px-2 py-0.5 text-[11px] text-muted-foreground shadow-sm">{dayLabel(m.at)}</span></div>
           )}
-          <MessageBubble m={m} onForward={onForward} />
+          <MessageBubble m={m} onForward={onForward} onReact={onReact} onRetry={onRetry} onRemove={onRemove} />
         </Fragment>
       ))}
       <div ref={end} />

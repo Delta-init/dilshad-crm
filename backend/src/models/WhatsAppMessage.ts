@@ -38,6 +38,15 @@ export interface IWhatsAppMessage {
   saved?: { kind: "followup" | "first_reply" | "library"; step: number; title?: string } | null;
   /** From before the WhatsApp was linked (WhatsApp's copy of past chats, handed over at linking — 2026-10-27). */
   history?: boolean;
+  /**
+   * How far a message we sent got, as WhatsApp says (2026-12-07): 2 sent, 3 delivered, 4 read, 5 played (a voice
+   * note). Unset on ones from before, and on theirs.
+   */
+  ack?: number;
+  /** Reactions on it — one each side at most: ours ("me") and theirs ("them"). */
+  reactions?: { from: "me" | "them"; emoji: string; at: Date }[];
+  /** A WhatsApp call to this number, shown as a line in the chat: how it ended. */
+  call?: { id: string; video: boolean; status: "ringing" | "missed" | "answered" | "declined" } | null;
   at: Date;
   createdAt: Date;
 }
@@ -87,6 +96,16 @@ const whatsAppMessageSchema = new Schema<IWhatsAppMessage>(
       default: undefined,
     },
     history: { type: Boolean, default: undefined },
+    ack: { type: Number, default: undefined },
+    reactions: {
+      type: [new Schema({ from: { type: String, enum: ["me", "them"], required: true }, emoji: { type: String, required: true }, at: { type: Date, required: true } }, { _id: false })],
+      default: undefined,
+    },
+    call: {
+      type: new Schema({ id: { type: String, required: true }, video: { type: Boolean, default: false },
+        status: { type: String, enum: ["ringing", "missed", "answered", "declined"], required: true } }, { _id: false }),
+      default: undefined,
+    },
     at: { type: Date, required: true },
   },
   { timestamps: { createdAt: true, updatedAt: false }, versionKey: false, collection: "whatsapp_messages" },

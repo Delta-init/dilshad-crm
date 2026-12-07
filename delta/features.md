@@ -961,3 +961,8 @@ back) and the added email.
   (words and a poster, `{name}` for the first name), the most a day, only people who already chat with the sender —
   see who it would go to and who is left out and why, send a test to one number, Start, Pause, Carry on, and the list
   of who got it, who is waiting and who was skipped.
+
+## WhatsApp: send queue, ticks, reactions, calls (2026-12-07)
+Sending no longer holds the page: a message (or a whole saved group) is queued and shows in the chat as waiting →
+sending → sent, or "Not sent — why" with Send again / Remove. Our messages show ticks (sent, delivered, read), reactions
+sit under the message they are on and can be added from the chat, and a WhatsApp call shows as a line (missed in red).

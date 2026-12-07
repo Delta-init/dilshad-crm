@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { createReadStream, existsSync, statSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { extname } from "node:path";
 import { Router, type NextFunction, type Request, type Response } from "express";
@@ -24,8 +24,9 @@ import {
   allTeamWa, FollowupError, leadFollowup, listSavedMessages, saveTeamWa, sendSavedMessage, setLeadFollowupStopped, teamWa, teamWaOfPerson,
 } from "../services/whatsapp/followups.js";
 import {
-  connect, contactNames, disconnect, fetchOlder, fetchOlderForAll, forwardMessage, rememberLead, intlNumbers, leadsByKey, mediaPath, realMime, sendFile, sendText, status, toIntl, whatsappEnabled, WhatsAppError,
+  connect, contactNames, disconnect, fetchOlder, fetchOlderForAll, forwardMessage, LABEL, rememberLead, intlNumbers, leadsByKey, mediaPath, realMime, sendFile, sendReaction, sendText, status, toIntl, whatsappEnabled, WhatsAppError,
 } from "../services/whatsapp/service.js";
+import { newBatch, pendingIn, queueFile, queueText, removeQueued, retryQueued } from "../services/whatsapp/outbox.js";
 import type { AuthenticatedRequest } from "../types/index.js";
 import { sendError, sendSuccess } from "../utils/response.js";
 
@@ -150,7 +151,8 @@ router.get("/followups/file-view", async (req, res, next) => {
 
 type MessageDoc = { _id: Types.ObjectId; direction: string; body?: string; at: Date; senderName?: string; sentByName?: string;
   media?: { type: string; mime: string; fileName: string; size: number; file: string } | null; auto?: { kind?: string; step: number; of: number } | null;
-  forwarded?: boolean; saved?: { kind?: string; step: number; title?: string } | null };
+  forwarded?: boolean; saved?: { kind?: string; step: number; title?: string } | null;
+  ack?: number; reactions?: { from: string; emoji: string }[]; call?: { video?: boolean; status: string } | null };
 const shape = (m: MessageDoc, viewerId: string) => ({
   id: String(m._id),
   direction: m.direction,
@@ -164,6 +166,11 @@ const shape = (m: MessageDoc, viewerId: string) => ({
   // By a person: forwarded from another chat, or one of the saved messages (which).
   forwarded: m.forwarded === true,
   saved: m.saved ? { kind: m.saved.kind ?? "followup", step: m.saved.step, title: m.saved.title ?? "" } : null,
+  // One of ours: how far it got — 2 sent, 3 delivered, 4 read, 5 played. Null where WhatsApp never said.
+  ack: m.direction === "out" && m.ack ? m.ack : null,
+  reactions: (m.reactions ?? []).map((r) => ({ from: r.from, emoji: r.emoji })),
+  // A WhatsApp call, as a line in the chat.
+  call: m.call ? { video: m.call.video === true, status: m.call.status } : null,
 });
 
 async function leadsBrief(ids: unknown[]) {
@@ -356,7 +363,8 @@ router.get("/messages", checkPermission("whatsapp", "view"), async (req: Authent
     sendSuccess(res, "Messages", {
       ownerId: owner, chat,
       canSend: owner === await phoneOf(req) && canWhatsApp(viewer(req), "create") && status(owner).status === "connected",
-      messages: docs.map((m) => shape(m, req.user!.userId)),
+      // What went, then what still waits in the send queue (or didn't go) — theirs to see where they may send.
+      messages: [...docs.map((m) => shape(m, req.user!.userId)), ...(await pendingIn(owner, chat))],
     });
   } catch (err) { next(err); }
 });
@@ -445,9 +453,10 @@ router.post("/send", checkPermission("whatsapp", "create"), async (req: Authenti
     const to = chat.includes("@") ? chat : toIntl(chat);
     if (!(await mayUseChat(req, res, phone, to, true))) return;
     const existed = await chatExists(phone, to);
-    const saved = await sendText(phone, chat, text, { by: await senderOn(req, phone) });
-    await startedBy(req, phone, saved?.chat ?? to, existed);
-    sendSuccess(res, "Sent", { chat: saved?.chat ?? chat });
+    // Into the send queue: answered at once, sent in order from that WhatsApp (outbox.ts, 2026-12-07).
+    const queued = await queueText(phone, chat, text, { by: await senderOn(req, phone) });
+    await startedBy(req, phone, queued.chat, existed);
+    sendSuccess(res, "Queued", { chat: queued.chat, queued: queued.id });
   } catch (err) { fail(res, next, err); }
 });
 
@@ -462,12 +471,28 @@ router.post("/send-file", checkPermission("whatsapp", "create"), upload.single("
     const to = chat.includes("@") ? chat : toIntl(chat);
     if (!(await mayUseChat(req, res, phone, to, true))) return;
     const existed = await chatExists(phone, to);
-    const saved = await sendFile(phone, chat, file.buffer, file.mimetype || "application/octet-stream", file.originalname || "file", voice ? "" : caption, voice,
+    const queued = await queueFile(phone, chat, file.buffer, file.mimetype || "application/octet-stream", file.originalname || "file", voice ? "" : caption, voice,
       { by: await senderOn(req, phone) });
-    await startedBy(req, phone, saved?.chat ?? to, existed);
-    sendSuccess(res, "Sent", { chat: saved?.chat ?? chat });
+    await startedBy(req, phone, queued.chat, existed);
+    sendSuccess(res, "Queued", { chat: queued.chat, queued: queued.id });
   } catch (err) { fail(res, next, err); }
 });
+
+/** A kept message into the send queue for another chat — its words, or its file with the caption it had (as forwardMessage). */
+async function queueForward(phone: string, source: { body?: string; media?: { type: string; mime: string; fileName: string; file: string } | null }, chat: string, by: { id: string; name: string } | undefined) {
+  const media = source.media;
+  const body = String(source.body ?? "").trim();
+  if (!media) {
+    if (!body) throw new WhatsAppError("There is nothing in that message to forward");
+    return queueText(phone, chat, body, { forwarded: true, by });
+  }
+  if (!media.file || !existsSync(mediaPath(media.file))) throw new WhatsAppError("That file is no longer kept here, so it can't be forwarded");
+  const voice = media.type === "audio" && body === LABEL.ptt;
+  const caption = voice || body === LABEL[media.type] || body.startsWith("📄 ") ? "" : body;
+  const buffer = await readFile(mediaPath(media.file));
+  return queueFile(phone, chat, buffer, media.mime || "application/octet-stream", media.fileName || "file", caption, voice,
+    { forwarded: true, by, ...(voice ? {} : { storedFile: media.file }) });
+}
 
 /**
  * POST /whatsapp/forward { messageId, chats: string[] } — a message you may read, sent again from your own WhatsApp to
@@ -479,10 +504,11 @@ router.post("/forward", checkPermission("whatsapp", "create"), async (req: Authe
     const chats = [...new Set((Array.isArray(req.body?.chats) ? req.body.chats : []).map((c: unknown) => str(c, 120)).filter(Boolean))] as string[];
     if (!isId(messageId) || !chats.length) { sendError(res, "messageId and at least one chat are required", 400); return; }
     if (chats.length > 10) { sendError(res, "Forward to up to 10 chats at a time", 400); return; }
-    const source = await WhatsAppMessage.findById(messageId).select("owner body media").lean();
+    const source = await WhatsAppMessage.findById(messageId).select("owner body media call").lean();
     if (!source) { sendError(res, "Message not found", 404); return; }
     const owners = await readableOwners(viewer(req));
     if (owners && !owners.has(String(source.owner))) { sendError(res, "Message not found", 404); return; }
+    if (source.call) { sendError(res, "A call can't be forwarded", 400); return; }
     const results: Array<{ chat: string; ok: boolean; error?: string; sentTo?: string }> = [];
     const phone = await phoneOf(req);
     const by = await senderOn(req, phone);
@@ -492,9 +518,9 @@ router.post("/forward", checkPermission("whatsapp", "create"), async (req: Authe
         const why = await chatRefusal(req, phone, to, true);
         if (why) { results.push({ chat, ok: false, error: why }); continue; }
         const existed = await chatExists(phone, to);
-        const kept = await forwardMessage(phone, source, chat, by);
-        await startedBy(req, phone, kept?.chat ?? to, existed);
-        results.push({ chat, ok: true, sentTo: kept?.chat ?? chat });
+        const kept = await queueForward(phone, source, chat, by);
+        await startedBy(req, phone, kept.chat, existed);
+        results.push({ chat, ok: true, sentTo: kept.chat });
       } catch (err) {
         if (!(err instanceof WhatsAppError)) throw err;
         results.push({ chat, ok: false, error: err.message });
@@ -502,7 +528,7 @@ router.post("/forward", checkPermission("whatsapp", "create"), async (req: Authe
     }
     const sent = results.filter((r) => r.ok).length;
     if (!sent) { sendError(res, results[0]?.error ?? "Not forwarded", 400); return; }
-    sendSuccess(res, `Forwarded to ${sent} chat${sent === 1 ? "" : "s"}`, { results });
+    sendSuccess(res, `Forwarding to ${sent} chat${sent === 1 ? "" : "s"}`, { results });
   } catch (err) { fail(res, next, err); }
 });
 
@@ -582,9 +608,46 @@ router.post("/send-saved", checkPermission("whatsapp", "create"), async (req: Au
     const to = chat.includes("@") ? chat : toIntl(chat);
     if (!(await mayUseChat(req, res, phone, to, true))) return;
     const existed = await chatExists(phone, to);
-    const result = await sendSavedMessage(phone, chat, id, undefined, await senderOn(req, phone));
+    // Its parts into the send queue, each after the pause the one before it asks for — the page is answered at once.
+    if (status(phone).status !== "connected") { sendError(res, "Your WhatsApp is not linked — link it on the WhatsApp page", 409); return; }
+    const batch = newBatch();
+    let gap = 0;
+    const result = await sendSavedMessage(phone, chat, id, undefined, await senderOn(req, phone), {
+      text: (c, t, o) => { const g = gap; gap = 0; return queueText(phone, c, t, { ...o, gapMs: g, batch }); },
+      file: (c, b, m, n, cap, v, o) => { const g = gap; gap = 0; return queueFile(phone, c, b, m, n, cap, v, { ...o, gapMs: g, batch }); },
+      pause: async (ms) => { gap = ms; },
+    });
     await startedBy(req, phone, to, existed);
-    sendSuccess(res, "Sent", { chat, ...result });
+    sendSuccess(res, "Queued", { chat: to, ...result });
+  } catch (err) { fail(res, next, err); }
+});
+
+/* ── The send queue, and reactions (2026-12-07) ──────────────────────────── */
+
+/** POST /whatsapp/outbox/:id/retry — one of yours that didn't go, queued again. */
+router.post("/outbox/:id/retry", checkPermission("whatsapp", "create"), async (req: AuthenticatedRequest, res, next) => {
+  try { sendSuccess(res, "Queued again", await retryQueued(String(req.params.id), await phoneOf(req))); } catch (err) { fail(res, next, err); }
+});
+
+/** DELETE /whatsapp/outbox/:id — one that waits or didn't go, taken out of the queue. */
+router.delete("/outbox/:id", checkPermission("whatsapp", "create"), async (req: AuthenticatedRequest, res, next) => {
+  try { sendSuccess(res, "Removed", await removeQueued(String(req.params.id), await phoneOf(req))); } catch (err) { fail(res, next, err); }
+});
+
+/** POST /whatsapp/react { messageId, emoji } — your reaction on a message of a chat you may write in ("" takes it off). */
+router.post("/react", checkPermission("whatsapp", "create"), async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const messageId = str(req.body?.messageId, 40);
+    const emoji = String(req.body?.emoji ?? "").trim();
+    if (!isId(messageId)) { sendError(res, "messageId is required", 400); return; }
+    if ([...emoji].length > 4) { sendError(res, "One emoji", 400); return; }
+    const doc = await WhatsAppMessage.findById(messageId).select("owner chat messageId jid direction call").lean();
+    if (!doc) { sendError(res, "Message not found", 404); return; }
+    const phone = await phoneOf(req);
+    if (String(doc.owner) !== phone) { sendError(res, "You can react only from the WhatsApp the message is on", 403); return; }
+    if (!(await mayUseChat(req, res, phone, doc.chat, true))) return;
+    await sendReaction(phone, doc, emoji);
+    sendSuccess(res, emoji ? "Reacted" : "Reaction removed", { chat: doc.chat });
   } catch (err) { fail(res, next, err); }
 });
 

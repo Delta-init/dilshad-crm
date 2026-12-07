@@ -478,3 +478,7 @@ first screen joins → the watch starts: a count now, the next after 20× as lon
 a screen joins a running watch → socket.emit("leaderboard:changed", what was last told)
 the last screen leaves → the watch stops 15 s later (unless one joins meanwhile); one watcher count at a time
 ```
+
+## `whatsapp_update` (server→client, 2026-12-07)
+`{ chat }` to the WhatsApp's owner (and the sender on a shared one): the send queue moved, a tick changed, a reaction
+came or went, a call's line changed. The client refreshes its WhatsApp queries; no sound, no pop-up.

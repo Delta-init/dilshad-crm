@@ -817,8 +817,21 @@ export async function listSavedMessages(userId?: string): Promise<SavedMessage[]
  * apart, as the automatic one goes). Their own message (marked with which saved one it was), not an automatic one:
  * the automatic steps carry on as if they had typed it.
  */
+/** How a saved message's parts go: sent now (the default), or handed to the send queue (outbox.ts), which paces them. */
+export type SavedVia = {
+  text: (chat: string, text: string, opts: { saved: { kind: "first_reply" | "followup" | "library"; step: number; title?: string }; by?: Owner }) => Promise<unknown>;
+  file: (chat: string, buffer: Buffer, mime: string, name: string, caption: string, voice: boolean,
+    opts: { saved: { kind: "first_reply" | "followup" | "library"; step: number; title?: string }; by?: Owner; storedFile?: string }) => Promise<unknown>;
+  pause: (ms: number) => Promise<void>;
+};
+
 export async function sendSavedMessage(userId: string, chat: string, id: string, gapMs = () => 3000 + Math.floor(Math.random() * 2000),
-  by?: Owner): Promise<{ parts: number }> {
+  by?: Owner, via?: SavedVia): Promise<{ parts: number }> {
+  const go: SavedVia = via ?? {
+    text: (c, t, o) => sendText(userId, c, t, o),
+    file: (c, b, m, n, cap, v, o) => sendFile(userId, c, b, m, n, cap, v, o),
+    pause: (ms) => sleep(ms).then(() => undefined),
+  };
   const [kind, stepRaw] = id.split(":");
   // The sender's team's messages (2026-11-03) — the same list they picked from.
   const s = (await teamWaOfPerson(by?.id ?? userId)) ?? NOTHING("");
@@ -836,14 +849,14 @@ export async function sendSavedMessage(userId: string, chat: string, id: string,
     const voice = !!item.voice;
     if (item.file && existsSync(mediaPath(item.file.file))) {
       const buffer = await readFile(mediaPath(item.file.file));
-      await sendFile(userId, chat, buffer, item.file.mime || "application/octet-stream", item.file.name || "file", voice ? "" : text, voice,
+      await go.file(chat, buffer, item.file.mime || "application/octet-stream", item.file.name || "file", voice ? "" : text, voice,
         { saved, by, ...(voice ? {} : { storedFile: item.file.file }) });
       // A voice note carries no words: they follow on their own.
-      if (voice && text.trim()) { await sendText(userId, chat, text, { saved, by }); return 2; }
+      if (voice && text.trim()) { await go.text(chat, text, { saved, by }); return 2; }
       return 1;
     }
     if (!text.trim()) return 0;
-    await sendText(userId, chat, text, { saved, by });
+    await go.text(chat, text, { saved, by });
     return 1;
   };
 
@@ -854,7 +867,7 @@ export async function sendSavedMessage(userId: string, chat: string, id: string,
     if (!group || !items.length) throw new WhatsAppError("That saved message is not there any more — reopen the list", 404);
     let parts = 0;
     for (const it of items) {
-      if (parts > 0) await sleep(gapMs());
+      if (parts > 0) await go.pause(gapMs());
       parts += await one(it, { kind: "library", step: group.items.indexOf(it) + 1, title: it.title });
     }
     if (!parts) throw new WhatsAppError("That saved message's file is no longer kept here", 410);
@@ -866,7 +879,7 @@ export async function sendSavedMessage(userId: string, chat: string, id: string,
     if (!items.length) throw new WhatsAppError("There is no first reply saved yet", 404);
     let parts = 0;
     for (const [i, item] of items.entries()) {
-      if (parts > 0) await sleep(gapMs());
+      if (parts > 0) await go.pause(gapMs());
       parts += await one(item, { kind: "first_reply", step: i + 1 });
     }
     if (!parts) throw new WhatsAppError("The first reply's files are no longer kept here", 410);

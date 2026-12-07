@@ -47,8 +47,8 @@ export function ForwardDialog({ message, myId, onClose }: { message: WAMessage |
       onSuccess: (r) => {
         const failed = r.results.filter((x) => !x.ok);
         const sent = r.results.length - failed.length;
-        if (failed.length) toast.error(`Forwarded to ${sent}; not to ${failed.length}: ${failed[0]!.error ?? "failed"}`);
-        else toast.success(`Forwarded to ${sent} chat${sent === 1 ? "" : "s"}`);
+        if (failed.length) toast.error(`Forwarding to ${sent}; not to ${failed.length}: ${failed[0]!.error ?? "failed"}`);
+        else toast.success(`Forwarding to ${sent} chat${sent === 1 ? "" : "s"} — each shows in its chat as it goes`);
         close();
       },
       onError: (e) => toast.error(errMsg(e, "Not forwarded")),
@@ -140,7 +140,8 @@ export function SavedMessagesButton({ chat, disabled = false, onSent }: { chat: 
   const pick = (id: string, label: string) => {
     setSending(id);
     send.mutate({ chat, id }, {
-      onSuccess: (r) => { toast.success(`Sent: ${label}`); setOpen(false); onSent?.(r.chat); },
+      // Queued on the server: it goes in order, a group's parts a few seconds apart — the chat shows each as it goes.
+      onSuccess: (r) => { toast.success(r.parts > 1 ? `Sending ${label} — ${r.parts} messages, in order` : `Sending: ${label}`); setOpen(false); onSent?.(r.chat); },
       onError: (e) => toast.error(errMsg(e, "Not sent")),
       onSettled: () => setSending(""),
     });

@@ -192,12 +192,15 @@ function NavLinks({ collapsed = false, onNavigate }: NavLinksProps) {
     const handleWhatsApp = () => queryClient.invalidateQueries({ queryKey: ["whatsapp"] });
 
     socket.on("whatsapp_message", handleWhatsApp);
+    // The send queue moving, a tick turning blue, a reaction, a call ending (2026-12-07).
+    socket.on("whatsapp_update", handleWhatsApp);
 
     socket.on("notification", handleNotification);
     return () => {
       socket.off("notification", handleNotification);
 
       socket.off("whatsapp_message", handleWhatsApp);
+      socket.off("whatsapp_update", handleWhatsApp);
     };
   }, [userId, queryClient]);
 

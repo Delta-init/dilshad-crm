@@ -925,3 +925,8 @@ on the lead is marked done. `getUserLeadStats` also returns `meeting_done`.
 - 2026-11-29 `courseChangeService` — `info()` adds `inFinance: { fee, paid } | null` (the invoice in the enrolment's own
   currency, else null); `request()` asks finance before its checks and measures "already paid" and "nothing to change"
   against the invoice when there is one (`invoiceIn`). An enrolment ahead of its invoice can now be sent.
+- 2026-12-07 `whatsapp/outbox.ts` (new) — `queueText`, `queueFile` (`storedFile`: point at a kept file), `kick`,
+  `pendingIn(owner, chat)`, `retryQueued`, `removeQueued`, `newBatch`, `startWhatsAppOutbox`, `chatOf`,
+  `setOutboxForCheck` (tests). `whatsapp/service.ts` — `applyAcks`, `applyReaction`, `sendReaction`, `noteCall`,
+  `saveMedia` now exported; `receive` routes a reactionMessage to `applyReaction`; `keepSent` sets `ack: 2`.
+  `followups.sendSavedMessage(..., via?)` — `SavedVia` lets the route hand the parts to the queue.
