@@ -298,6 +298,11 @@ export async function receive(owner: Owner, sock: WASocket, msg: WAMessage, opts
   const jid = msg.key.remoteJid ?? "";
   if (!jid || jid.endsWith("@g.us") || jid.endsWith("@broadcast") || jid.endsWith("@newsletter")) return;
   const content = normalizeMessageContent(msg.message);
+  // Ours deleted for everyone on the phone itself: marked so here (theirs deleted by them stay as they were).
+  if (content?.protocolMessage?.type === 0 && msg.key.fromMe && content.protocolMessage.key?.id) {
+    await markRevoked(owner.id, content.protocolMessage.key.id, null, "From their phone").catch(() => 0);
+    return;
+  }
   if (!content || content.protocolMessage) return;
   // A reaction belongs on the message it reacts to, not in a line of its own (2026-12-07).
   if (content.reactionMessage) {
@@ -339,6 +344,10 @@ export async function receive(owner: Owner, sock: WASocket, msg: WAMessage, opts
   if (!msg.key.fromMe && msg.pushName && phone) await keepContacts(owner, [{ id: `${phone}@s.whatsapp.net`, notify: msg.pushName }]).catch(() => 0);
   const fromMe = !!msg.key.fromMe;
   const ts = Number(msg.messageTimestamp ?? 0);
+  const at = new Date(ts > 0 ? ts * 1000 : Date.now());
+  // One WhatsApp catches up on (after a reconnect) that we answered since is not unread (2026-12-07).
+  const answered = !fromMe && !history && opts.quiet === true
+    && !!(await WhatsAppMessage.exists({ owner: new Types.ObjectId(owner.id), chat: phone || jid, direction: "out", at: { $gte: at }, $or: [{ auto: null }, { auto: { $exists: false } }] }));
   const kept = await store({
     owner: new Types.ObjectId(owner.id), ownerName: owner.name,
     chat: phone || jid, phone, key, jid,
@@ -348,13 +357,15 @@ export async function receive(owner: Owner, sock: WASocket, msg: WAMessage, opts
     senderName: fromMe ? "From their phone" : msg.pushName || phone || "",
     sentBy: null, sentByName: fromMe ? "From their phone" : "",
     lead,
-    read: fromMe || history,
+    read: fromMe || history || answered,
     media: media ? { type: media.type, mime: media.mime, fileName: media.fileName, file: saved?.file ?? "", size: saved?.size ?? 0 } : null,
     ...(history ? { history: true } : {}),
     // One of ours as the phone has it: how far it got (sent, delivered, read).
     ...(fromMe && Number(msg.status) >= 2 ? { ack: Number(msg.status) } : {}),
-    at: new Date(ts > 0 ? ts * 1000 : Date.now()),
+    at,
   });
+  // Written from the phone: what they said before it is read (2026-12-07 — the count stayed up until the chat was opened here).
+  if (kept && fromMe && !history) await readUpTo(owner.id, kept.chat, at).catch(() => 0);
   // Their first message ever to this WhatsApp: noted for the automatic first reply (followups.ts runFirstReplies) —
   // only one sent just now. One WhatsApp catches up on (after linking or a reconnect) from earlier is not a new
   // person writing in: a pile of those queued behind each other held real first replies up for many minutes.
@@ -402,6 +413,49 @@ export async function receive(owner: Owner, sock: WASocket, msg: WAMessage, opts
 
 const refresh = (ownerId: string, chat: string) => emitToUser(ownerId, "whatsapp_update", { chat });
 
+/** A chat's incoming messages up to a moment, read — because we answered after them, or the phone read the chat. */
+export async function readUpTo(ownerId: string, chat: string, at: Date): Promise<number> {
+  const r = await WhatsAppMessage.updateMany({ owner: new Types.ObjectId(ownerId), chat, direction: "in", read: false, at: { $lte: at } }, { $set: { read: true } });
+  if (r.modifiedCount) refresh(ownerId, chat);
+  return r.modifiedCount;
+}
+
+/** The phone says a chat is read (it was opened there): read here too. `jid` as WhatsApp names the chat. */
+export async function readFromPhone(ownerId: string, jid: string): Promise<number> {
+  if (!jid || /@g\.us$|@broadcast$|@newsletter$/.test(jid)) return 0;
+  const owner = new Types.ObjectId(ownerId);
+  const chat = /@s\.whatsapp\.net$/.test(jid) ? digits(jid.split("@")[0]!.split(":")[0]!)
+    : (await WhatsAppMessage.findOne({ owner, jid }).select("chat").lean<{ chat?: string } | null>())?.chat ?? "";
+  return chat ? readUpTo(ownerId, chat, new Date()) : 0;
+}
+
+/** One of ours marked deleted for everyone (kept, with who and when). False: not ours, not kept, or marked already. */
+export async function markRevoked(ownerId: string, messageId: string, by: Owner | null, byName = ""): Promise<boolean> {
+  const doc = await WhatsAppMessage.findOneAndUpdate(
+    { owner: new Types.ObjectId(ownerId), messageId, direction: "out", revoked: null },
+    { $set: { revoked: { by: by ? new Types.ObjectId(by.id) : null, byName: by?.name ?? byName, at: new Date() } } }, { projection: { chat: 1 } },
+  ).lean<{ chat?: string } | null>();
+  if (doc?.chat) refresh(ownerId, doc.chat);
+  return !!doc;
+}
+
+/** WhatsApp lets a message be deleted for everyone for about two days. */
+export const REVOKE_WINDOW_MS = 48 * 3_600_000;
+/** One of ours deleted for everyone: on WhatsApp itself — the client loses it — then marked here. It cannot be undone. */
+export async function revokeMessage(userId: string, message: Pick<IWhatsAppMessage, "owner" | "messageId" | "jid" | "direction" | "call" | "at" | "revoked">, by: Owner): Promise<void> {
+  if (String(message.owner) !== userId) throw new WhatsAppError("It can be deleted only from the WhatsApp it was sent from", 403);
+  if (message.direction !== "out" || message.call || !message.messageId || !message.jid) throw new WhatsAppError("Only a message you sent can be deleted for everyone");
+  if (message.revoked) throw new WhatsAppError("It is already deleted for everyone", 409);
+  if (Date.now() - new Date(message.at).getTime() > REVOKE_WINDOW_MS) throw new WhatsAppError("WhatsApp deletes a message for everyone only within about two days of sending it");
+  const sock = connected(userId);
+  try {
+    await sock.sendMessage(message.jid, { delete: { remoteJid: message.jid, fromMe: true, id: message.messageId } });
+  } catch (err) {
+    throw new WhatsAppError(`WhatsApp didn't delete it: ${err instanceof Error ? err.message : String(err)}`, 502);
+  }
+  await markRevoked(userId, message.messageId, by);
+}
+
 /** How far messages we sent got — only ever forward (a "delivered" after "read" changes nothing). */
 export async function applyAcks(owner: Owner, updates: { id: string; fromMe: boolean; status: number }[]): Promise<number> {
   let changed = 0;
@@ -412,7 +466,13 @@ export async function applyAcks(owner: Owner, updates: { id: string; fromMe: boo
       { owner: new Types.ObjectId(owner.id), messageId: u.id, direction: "out", $or: [{ ack: { $exists: false } }, { ack: { $lt: u.status } }] },
       { $set: { ack: u.status } }, { projection: { chat: 1 } },
     ).lean<{ chat?: string } | null>();
-    if (doc?.chat) { changed++; chats.add(doc.chat); }
+    if (doc?.chat) {
+      changed++; chats.add(doc.chat);
+      // When, for the message's info — each kept once, the first time WhatsApp says it.
+      const now = new Date(), mine = { owner: new Types.ObjectId(owner.id), messageId: u.id };
+      if (u.status >= 3) await WhatsAppMessage.updateOne({ ...mine, "ackAt.delivered": null }, { $set: { "ackAt.delivered": now } });
+      if (u.status >= 4) await WhatsAppMessage.updateOne({ ...mine, "ackAt.read": null }, { $set: { "ackAt.read": now } });
+    }
   }
   for (const chat of chats) refresh(owner.id, chat);
   return changed;
@@ -589,6 +649,14 @@ export async function connect(userId: string): Promise<void> {
     }
   });
 
+  // A chat read on the phone (2026-12-07): read here too.
+  sock.ev.on("chats.update", (updates) => {
+    if (s.sock !== sock) return;
+    for (const u of updates) {
+      if (u.unreadCount === 0 && u.id) void readFromPhone(userId, u.id).catch(() => 0);
+    }
+  });
+
   // WhatsApp Business labels (2026-12-07): made, renamed or deleted, and put on a chat or taken off.
   sock.ev.on("labels.edit", (label) => {
     if (s.sock === sock) void import("./labels.js").then((l) => l.keepLabel(userId, label)).catch((err) => console.error(`[whatsapp] label not kept (${owner.name})`, err instanceof Error ? err.message : err));
@@ -736,7 +804,7 @@ async function keepSent(owner: Owner, to: { jid: string; phone: string }, chat: 
   media: { type: string; mime: string; fileName: string; file: string; size: number } | null, opts: SendOpts = {}) {
   const phone = to.phone;
   const key = phone ? phoneKey(phone) : "";
-  return store({
+  const kept = await store({
     owner: new Types.ObjectId(owner.id), ownerName: owner.name,
     chat: phone || chat, phone, key, jid: to.jid,
     direction: "out", body, messageId: sentId,
@@ -747,6 +815,9 @@ async function keepSent(owner: Owner, to: { jid: string; phone: string }, chat: 
     ...(opts.forwarded ? { forwarded: true } : {}),
     ...(opts.saved ? { saved: opts.saved } : {}),
   });
+  // A person answered (not an automatic message): what they said before it is read.
+  if (kept && !opts.auto) await readUpTo(owner.id, kept.chat, new Date()).catch(() => 0);
+  return kept;
 }
 
 /** How old a message may be and still count as someone writing in for the first time (2026-10-28). */

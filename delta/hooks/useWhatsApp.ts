@@ -34,6 +34,15 @@ export interface WAMessage {
   call?: { video: boolean; status: "ringing" | "missed" | "answered" | "declined" } | null;
   /** Deleted from the CRM's chat — only a Super Admin is given these, to see who deleted what. */
   deleted?: { byName: string; at: string } | null;
+  /**
+   * Deleted for everyone on WhatsApp (2026-12-07): by whom and when. Its words reach only a Super Admin — everyone else
+   * is given "This message was deleted" as the body.
+   */
+  revoked?: { byName: string; at: string } | null;
+  /** When one of ours was delivered and read (kept from 2026-12-07; earlier ones have only the ticks). */
+  ackAt?: { delivered: string | null; read: string | null } | null;
+  /** It came with the past chats when the phone was linked, not as it happened. */
+  history?: boolean;
 }
 export interface WALead { id: string; name: string; status: string; owner: string }
 /** A WhatsApp Business label of a linked account (2026-12-07); `color` is WhatsApp's colour number. */
@@ -47,6 +56,8 @@ export interface WAChat {
   last: { body: string; at: string; direction: "in" | "out"; media: string | null }; unread: number; count: number;
   /** For the list's filters (2026-12-07): the first reply went, and which follow-up steps went — by hand or automatic. */
   firstReply?: boolean; followups?: number[];
+  /** In Dubai days (2026-12-07): a label was put on it today, its lead's status changed today, its lead was made today. */
+  labelToday?: boolean; statusToday?: boolean; leadToday?: boolean;
   /** The WhatsApp Business labels on it (2026-12-07), by label id. */
   labels?: string[];
   /** A student — marked so, or enrolled (2026-10-30): no automatic messages. */
@@ -250,6 +261,8 @@ export function useWhatsAppDeleteMessage() {
   return {
     remove: useMutation({ mutationFn: async (id: string) => data<{ chat: string }>(await api.delete(`/whatsapp/messages/${id}`)), onSettled: later }),
     restore: useMutation({ mutationFn: async (id: string) => data<{ chat: string }>(await api.post(`/whatsapp/messages/${id}/restore`)), onSettled: later }),
+    /** Deleted for everyone, on WhatsApp itself — it cannot be undone. */
+    revoke: useMutation({ mutationFn: async (id: string) => data<{ chat: string }>(await api.post(`/whatsapp/messages/${id}/revoke`)), onSettled: later }),
   };
 }
 

@@ -52,6 +52,13 @@ export interface IWhatsAppMessage {
    * Super Admin, who sees it marked with who and when. Everything automatic still counts it: it really went or came.
    */
   deleted?: { by: Types.ObjectId; byName: string; at: Date } | null;
+  /**
+   * Deleted for everyone on WhatsApp itself (2026-12-07) — by whom (from the CRM, or "From their phone") and when. The
+   * client no longer has it; here its words are kept, shown to a Super Admin only — everyone else sees that it was deleted.
+   */
+  revoked?: { by: Types.ObjectId | null; byName: string; at: Date } | null;
+  /** When one of ours was delivered and read, as WhatsApp said it (2026-12-07; earlier ones carry only `ack`). */
+  ackAt?: { delivered?: Date | null; read?: Date | null } | null;
   at: Date;
   createdAt: Date;
 }
@@ -102,6 +109,11 @@ const whatsAppMessageSchema = new Schema<IWhatsAppMessage>(
     },
     history: { type: Boolean, default: undefined },
     ack: { type: Number, default: undefined },
+    ackAt: { type: new Schema({ delivered: { type: Date, default: null }, read: { type: Date, default: null } }, { _id: false }), default: undefined },
+    revoked: {
+      type: new Schema({ by: { type: Schema.Types.ObjectId, ref: "User", default: null }, byName: { type: String, default: "" }, at: { type: Date, required: true } }, { _id: false }),
+      default: undefined,
+    },
     reactions: {
       type: [new Schema({ from: { type: String, enum: ["me", "them"], required: true }, emoji: { type: String, required: true }, at: { type: Date, required: true } }, { _id: false })],
       default: undefined,

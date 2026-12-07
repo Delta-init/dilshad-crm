@@ -1,7 +1,7 @@
 "use client";
 
 import { Fragment, useEffect, useRef, useState, type ClipboardEvent, type ChangeEvent, type ReactNode } from "react";
-import { Check, CheckCheck, Clock, FileText, Forward, Loader2, Mic, Paperclip, RotateCcw, SendHorizontal, Smile, SmilePlus, Trash2, X } from "lucide-react";
+import { Ban, Check, CheckCheck, Clock, FileText, Forward, Info, Loader2, Mic, Paperclip, RotateCcw, SendHorizontal, Smile, SmilePlus, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -88,29 +88,115 @@ export interface MessageActions {
   /** Delete it from the CRM's chat (it stays on WhatsApp); a Super Admin can put a deleted one back. */
   onDelete?: (m: WAMessage) => void;
   onRestore?: (m: WAMessage) => void;
+  /** Delete one of ours for everyone — on WhatsApp itself, so the client loses it. It cannot be undone. */
+  onRevoke?: (m: WAMessage) => void;
 }
 
-/** Delete on a message — shown on hover, and always on a touch screen; asks once before it goes. */
-function DeleteButton({ m, out, onDelete }: { m: WAMessage; out: boolean; onDelete: (m: WAMessage) => void }) {
+/** WhatsApp deletes a message for everyone only within about two days. */
+const REVOKE_WINDOW_MS = 48 * 3_600_000;
+
+/**
+ * Delete on a message — shown on hover, and always on a touch screen. Two ways: from the CRM only (it stays on
+ * WhatsApp), and — one of ours, within two days — for everyone, on WhatsApp itself. Each asks before it goes.
+ */
+function DeleteButton({ m, out, onDelete, onRevoke }: { m: WAMessage; out: boolean; onDelete?: (m: WAMessage) => void; onRevoke?: (m: WAMessage) => void }) {
   const [open, setOpen] = useState(false);
+  const [sure, setSure] = useState(false);
+  const canRevoke = !!onRevoke && out && !m.revoked && !m.call && Date.now() - Date.parse(m.at) < REVOKE_WINDOW_MS;
+  if (!onDelete && !canRevoke) return null;
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover open={open} onOpenChange={(o) => { setOpen(o); if (!o) setSure(false); }}>
       <PopoverTrigger asChild>
-        <button type="button" aria-label="Delete" title="Delete from the CRM"
+        <button type="button" aria-label="Delete" title="Delete"
           className={cn("self-center rounded-full bg-background/80 p-1.5 text-muted-foreground shadow-sm hover:text-destructive [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100",
             open && "!opacity-100", out ? "order-first mr-1" : "ml-1")}>
           <Trash2 className="h-3.5 w-3.5" />
         </button>
       </PopoverTrigger>
-      <PopoverContent side="top" align="center" className="w-60 space-y-2 p-3 text-xs">
-        <p className="font-semibold">Delete this message from the CRM?</p>
-        <p className="text-muted-foreground">It stays on WhatsApp — on your phone and theirs. Here it is hidden from the chat.</p>
-        <div className="flex justify-end gap-2">
-          <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => setOpen(false)}>Keep</Button>
-          <Button type="button" size="sm" variant="destructive" className="h-7 px-2 text-xs" onClick={() => { setOpen(false); onDelete(m); }}>Delete</Button>
-        </div>
+      <PopoverContent side="top" align="center" className="w-64 space-y-2 p-3 text-xs">
+        {sure ? (
+          <>
+            <p className="font-semibold">Delete for everyone?</p>
+            <p className="text-muted-foreground">It is removed on WhatsApp — the client no longer sees it. This cannot be undone.</p>
+            <div className="flex justify-end gap-2">
+              <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => setSure(false)}>Back</Button>
+              <Button type="button" size="sm" variant="destructive" className="h-7 px-2 text-xs" onClick={() => { setOpen(false); setSure(false); onRevoke!(m); }}>Delete for everyone</Button>
+            </div>
+          </>
+        ) : (
+          <>
+            <p className="font-semibold">Delete this message?</p>
+            {onDelete && (
+              <button type="button" className="w-full rounded-md border px-2.5 py-2 text-left hover:bg-muted" onClick={() => { setOpen(false); onDelete(m); }}>
+                <span className="font-medium">Delete from the CRM</span>
+                <span className="block text-muted-foreground">Hidden from the chat here. It stays on WhatsApp — on the phone and theirs.</span>
+              </button>
+            )}
+            {canRevoke && (
+              <button type="button" className="w-full rounded-md border border-destructive/40 px-2.5 py-2 text-left hover:bg-destructive/10" onClick={() => setSure(true)}>
+                <span className="font-medium text-destructive">Delete for everyone</span>
+                <span className="block text-muted-foreground">Removed on WhatsApp too, for the client as well.</span>
+              </button>
+            )}
+            <div className="flex justify-end"><Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => setOpen(false)}>Keep</Button></div>
+          </>
+        )}
       </PopoverContent>
     </Popover>
+  );
+}
+
+const when = (iso?: string | null) => (iso ? new Date(iso).toLocaleString("en-GB", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "");
+
+/** A message's info: when it went, was delivered and read, who sent it and how. */
+function InfoButton({ m, out }: { m: WAMessage; out: boolean }) {
+  const [open, setOpen] = useState(false);
+  const how = m.auto ? (m.auto.kind === "first_reply" ? "Automatic first reply" : m.auto.kind === "keyword" ? "Automatic keyword reply" : `Automatic follow-up ${m.auto.step} of ${m.auto.of}`)
+    : m.saved ? (m.saved.kind === "library" ? `Saved message${m.saved.title ? ` “${m.saved.title}”` : ""}` : m.saved.kind === "first_reply" ? `First reply, part ${m.saved.step}` : `Follow-up step ${m.saved.step}`) + ", sent by hand"
+    : m.forwarded ? "Forwarded" : "";
+  const ack = m.ack ?? 0;
+  const rows: [string, string][] = [
+    [out ? "Sent" : "Received", when(m.at)],
+    ...(out ? [
+      ["Delivered", m.ackAt?.delivered ? when(m.ackAt.delivered) : ack >= 3 ? "Yes (time not kept)" : ack >= 2 ? "Not yet" : "Unknown"],
+      ["Read", m.ackAt?.read ? when(m.ackAt.read) : ack >= 4 ? "Yes (time not kept)" : ack >= 2 ? "Not yet" : "Unknown"],
+      ["Sent by", m.sentByName || m.senderName || "—"],
+    ] as [string, string][] : [["From", m.senderName || "—"] as [string, string]]),
+    ...(how ? [["How", how] as [string, string]] : []),
+    ...(m.media ? [["File", `${m.media.fileName || m.media.type}${m.media.size ? ` · ${Math.max(1, Math.round(m.media.size / 1024))} KB` : ""}`] as [string, string]] : []),
+    ...(m.reactions?.length ? [["Reactions", m.reactions.map((r) => `${r.emoji} ${r.from === "me" ? "us" : "them"}`).join("  ")] as [string, string]] : []),
+    ...(m.history ? [["Note", "Came with the past chats when the phone was linked"] as [string, string]] : []),
+    ...(m.revoked ? [["Deleted for everyone", `${m.revoked.byName ? `${m.revoked.byName} · ` : ""}${when(m.revoked.at)}`] as [string, string]] : []),
+    ...(m.deleted ? [["Deleted from the CRM", `${m.deleted.byName ? `${m.deleted.byName} · ` : ""}${when(m.deleted.at)}`] as [string, string]] : []),
+  ];
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button type="button" aria-label="Message info" title="Message info"
+          className={cn("self-center rounded-full bg-background/80 p-1.5 text-muted-foreground shadow-sm hover:text-foreground [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100",
+            open && "!opacity-100", out ? "order-first mr-1" : "ml-1")}>
+          <Info className="h-3.5 w-3.5" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent side="top" align="center" className="w-72 p-3 text-xs">
+        <p className="mb-2 font-semibold">Message info</p>
+        <dl className="space-y-1">
+          {rows.map(([k, v]) => (
+            <div key={k} className="flex gap-2"><dt className="w-28 shrink-0 text-muted-foreground">{k}</dt><dd className="min-w-0 flex-1 break-words">{v}</dd></div>
+          ))}
+        </dl>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/** On a message deleted for everyone: who did it and when (its words are there only for a Super Admin). */
+function RevokedLine({ m }: { m: WAMessage }) {
+  if (!m.revoked) return null;
+  return (
+    <p className="mt-1 flex flex-wrap items-center justify-end gap-x-1.5 text-[11px] font-medium text-rose-600 dark:text-rose-400">
+      <Ban className="h-3 w-3" />Deleted for everyone{m.revoked.byName ? ` by ${m.revoked.byName}` : ""} · {when(m.revoked.at)}
+    </p>
   );
 }
 
@@ -183,11 +269,12 @@ function FailedActions({ m, onRetry, onRemove }: { m: WAMessage; onRetry?: (m: W
   );
 }
 
-export function MessageBubble({ m, onForward, onReact, onRetry, onRemove, onDelete, onRestore }: { m: WAMessage } & MessageActions) {
+export function MessageBubble({ m, onForward, onReact, onRetry, onRemove, onDelete, onRestore, onRevoke }: { m: WAMessage } & MessageActions) {
   const out = m.direction === "out";
   // What can be done to it: nothing while it hasn't gone or once it is deleted, and a call is only a line.
-  const live = !m.pending && !m.call && !m.deleted;
-  const deletable = !m.pending && !m.deleted && !!onDelete;
+  const live = !m.pending && !m.call && !m.deleted && !m.revoked;
+  const deletable = !m.pending && !m.deleted;
+  const info = !m.pending && !m.call;
   const label = m.media && ["📷 Photo", "🎥 Video", "🎵 Audio", "🎤 Voice note", "🔖 Sticker"].includes(m.body);
   if (m.media?.type === "sticker" && m.media.url) {
     // A sticker stands on its own, as on WhatsApp: no bubble, its time underneath.
@@ -199,11 +286,13 @@ export function MessageBubble({ m, onForward, onReact, onRetry, onRemove, onDele
             {out && m.sentByName ? `${m.sentByName} · ` : ""}{time(m.at)}<Ticks m={m} />
           </span>
           <Reactions m={m} out={out} />
+          <RevokedLine m={m} />
           <DeletedLine m={m} onRestore={onRestore} />
         </div>
         {onForward && live && <ForwardButton out={out} onClick={() => onForward(m)} />}
         {onReact && live && <ReactButton m={m} out={out} onReact={onReact} />}
-        {deletable && <DeleteButton m={m} out={out} onDelete={onDelete!} />}
+        {deletable && <DeleteButton m={m} out={out} onDelete={onDelete} onRevoke={onRevoke} />}
+        {info && <InfoButton m={m} out={out} />}
       </div>
     );
   }
@@ -215,6 +304,7 @@ export function MessageBubble({ m, onForward, onReact, onRetry, onRemove, onDele
         (m.pending === "sending" || m.pending === "queued") && "opacity-70",
         m.call?.status === "missed" && "font-medium text-rose-700 dark:text-rose-300",
         m.deleted && "opacity-60 outline-dashed outline-1 outline-rose-400",
+        m.revoked && !m.deleted && "outline-dashed outline-1 outline-rose-400/70",
         m.pending === "failed" && "ring-1 ring-rose-400",
         out ? "rounded-br-md bg-[#d9fdd3] text-slate-900 dark:bg-emerald-900/70 dark:text-emerald-50" : "rounded-bl-md bg-white text-slate-900 dark:bg-zinc-800 dark:text-zinc-100",
       )}>
@@ -227,17 +317,19 @@ export function MessageBubble({ m, onForward, onReact, onRetry, onRemove, onDele
       </div>
       <Reactions m={m} out={out} />
       <FailedActions m={m} onRetry={onRetry} onRemove={onRemove} />
+      <RevokedLine m={m} />
       <DeletedLine m={m} onRestore={onRestore} />
      </div>
       {onForward && live && <ForwardButton out={out} onClick={() => onForward(m)} />}
       {onReact && live && <ReactButton m={m} out={out} onReact={onReact} />}
-      {deletable && <DeleteButton m={m} out={out} onDelete={onDelete!} />}
+      {deletable && <DeleteButton m={m} out={out} onDelete={onDelete} onRevoke={onRevoke} />}
+      {info && <InfoButton m={m} out={out} />}
     </div>
   );
 }
 
 /** A chat's messages, with a line for each day, kept scrolled to the newest. */
-export function Thread({ messages = [], empty = "No messages yet", className = "", onForward, onReact, onRetry, onRemove, onDelete, onRestore }: {
+export function Thread({ messages = [], empty = "No messages yet", className = "", onForward, onReact, onRetry, onRemove, onDelete, onRestore, onRevoke }: {
   messages?: WAMessage[]; empty?: string; className?: string;
   /** Forward on each message — where the reader has a linked WhatsApp of their own to send it from. */
 } & MessageActions) {
@@ -252,7 +344,7 @@ export function Thread({ messages = [], empty = "No messages yet", className = "
           {dayOf(m.at) !== dayOf(messages[i - 1]?.at) && (
             <div className="flex justify-center"><span className="rounded-md bg-background/90 px-2 py-0.5 text-[11px] text-muted-foreground shadow-sm">{dayLabel(m.at)}</span></div>
           )}
-          <MessageBubble m={m} onForward={onForward} onReact={onReact} onRetry={onRetry} onRemove={onRemove} onDelete={onDelete} onRestore={onRestore} />
+          <MessageBubble m={m} onForward={onForward} onReact={onReact} onRetry={onRetry} onRemove={onRemove} onDelete={onDelete} onRestore={onRestore} onRevoke={onRevoke} />
         </Fragment>
       ))}
       <div ref={end} />

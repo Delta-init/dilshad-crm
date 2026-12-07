@@ -935,3 +935,5 @@ on the lead is marked done. `getUserLeadStats` also returns `meeting_done`.
 - 2026-12-07 `services/whatsapp/labels.ts` — `keepLabel`, `keepChatLabel`, `labelsOf`, `chatLabelsOf`, `setChatLabel`,
   `syncLabels`; `service.ts` gains `socketOf(userId)` (the linked socket while it is up).
 - 2026-12-07 `labels.ts` — `labelStatusToLead`, `setLabelStatus`; `followups.ts` — `movableLead`, `moveLeadAuto`, `LABEL_STATUSES`, `isLostReason`.
+- 2026-12-07 `services/whatsapp/service.ts` — `readUpTo`, `readFromPhone`, `markRevoked`, `revokeMessage`, `REVOKE_WINDOW_MS`;
+  `applyAcks` keeps `ackAt`; `receive` handles our own REVOKE and reads a chat we answered. `labels.ts` — `chatsLabelledSince`.
