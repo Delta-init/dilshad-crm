@@ -47,6 +47,11 @@ export interface IWhatsAppMessage {
   reactions?: { from: "me" | "them"; emoji: string; at: Date }[];
   /** A WhatsApp call to this number, shown as a line in the chat: how it ended. */
   call?: { id: string; video: boolean; status: "ringing" | "missed" | "answered" | "declined" } | null;
+  /**
+   * Deleted from the CRM's chat by someone (2026-12-07) — still on WhatsApp, and still here: hidden from everyone but a
+   * Super Admin, who sees it marked with who and when. Everything automatic still counts it: it really went or came.
+   */
+  deleted?: { by: Types.ObjectId; byName: string; at: Date } | null;
   at: Date;
   createdAt: Date;
 }
@@ -104,6 +109,10 @@ const whatsAppMessageSchema = new Schema<IWhatsAppMessage>(
     call: {
       type: new Schema({ id: { type: String, required: true }, video: { type: Boolean, default: false },
         status: { type: String, enum: ["ringing", "missed", "answered", "declined"], required: true } }, { _id: false }),
+      default: undefined,
+    },
+    deleted: {
+      type: new Schema({ by: { type: Schema.Types.ObjectId, ref: "User", required: true }, byName: { type: String, default: "" }, at: { type: Date, required: true } }, { _id: false }),
       default: undefined,
     },
     at: { type: Date, required: true },

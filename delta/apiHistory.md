@@ -1562,3 +1562,5 @@ Removed: `useUpdateCallNotConnected`, `useUpdateCallCount` (the counts come from
 - 2026-12-07 `useWhatsApp.ts` — `useWhatsAppOutbox()` (`retry`, `remove` → `/whatsapp/outbox/:id`), `useWhatsAppReact()`
   (`POST /whatsapp/react`). `WAMessage` gains `pending: "queued"`, `outboxId`, `ack`, `reactions`, `call`. Send, send-file,
   send-saved and forward now answer "Queued" at once.
+- 2026-12-07 `useWhatsApp.ts` — `useWhatsAppDeleteMessage()` (`remove` → `DELETE /whatsapp/messages/:id`, `restore` →
+  `POST /whatsapp/messages/:id/restore`). `WAMessage` gains `deleted: { byName, at } | null` (set only for a Super Admin).

@@ -966,3 +966,7 @@ back) and the added email.
 Sending no longer holds the page: a message (or a whole saved group) is queued and shows in the chat as waiting →
 sending → sent, or "Not sent — why" with Send again / Remove. Our messages show ticks (sent, delivered, read), reactions
 sit under the message they are on and can be added from the chat, and a WhatsApp call shows as a line (missed in red).
+
+## WhatsApp: delete a message from the CRM (2026-12-07)
+A bin on each message (hover; always on touch) asks once and then hides it from the CRM chat — it stays on WhatsApp. A
+Super Admin still sees deleted messages, faded with "Deleted by X · time", and can Restore them.

@@ -1008,3 +1008,11 @@ at Start; older rows filled the first time the list is opened), 25/50/100/200 a 
   `POST /whatsapp/react { messageId, emoji }` sends yours ("" removes it).
 - **Calls**: a WhatsApp call to the number is a line in its chat (`call`, messageId `call:<id>`): ringing → answered on
   the phone / declined / missed. A missed one is unread and pushed. Nothing is answered from the CRM.
+
+## WhatsApp: delete a message from the CRM (2026-12-07)
+- `DELETE /whatsapp/messages/:id` (whatsapp create) marks a kept message `deleted { by, byName, at }` and read. It is
+  **not** deleted on WhatsApp — the phone and the other person keep it. Own WhatsApp's chats only (the shared-phone rule
+  applies); a Super Admin in anyone's.
+- Hidden from everyone but a Super Admin in `/chats`, `/messages`, `/unread`, the lead page, forward and react
+  (`notDeleted(req)`); a Super Admin sees it marked with who and when, and `POST /whatsapp/messages/:id/restore` puts it
+  back. Automatic follow-ups still count it (it was said). Emits `whatsapp_update`.

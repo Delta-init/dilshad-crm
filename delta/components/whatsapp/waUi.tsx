@@ -85,6 +85,44 @@ export interface MessageActions {
   onReact?: (m: WAMessage, emoji: string) => void;
   onRetry?: (m: WAMessage) => void;
   onRemove?: (m: WAMessage) => void;
+  /** Delete it from the CRM's chat (it stays on WhatsApp); a Super Admin can put a deleted one back. */
+  onDelete?: (m: WAMessage) => void;
+  onRestore?: (m: WAMessage) => void;
+}
+
+/** Delete on a message — shown on hover, and always on a touch screen; asks once before it goes. */
+function DeleteButton({ m, out, onDelete }: { m: WAMessage; out: boolean; onDelete: (m: WAMessage) => void }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button type="button" aria-label="Delete" title="Delete from the CRM"
+          className={cn("self-center rounded-full bg-background/80 p-1.5 text-muted-foreground shadow-sm hover:text-destructive [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100",
+            open && "!opacity-100", out ? "order-first mr-1" : "ml-1")}>
+          <Trash2 className="h-3.5 w-3.5" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent side="top" align="center" className="w-60 space-y-2 p-3 text-xs">
+        <p className="font-semibold">Delete this message from the CRM?</p>
+        <p className="text-muted-foreground">It stays on WhatsApp — on your phone and theirs. Here it is hidden from the chat.</p>
+        <div className="flex justify-end gap-2">
+          <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => setOpen(false)}>Keep</Button>
+          <Button type="button" size="sm" variant="destructive" className="h-7 px-2 text-xs" onClick={() => { setOpen(false); onDelete(m); }}>Delete</Button>
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/** On a deleted message, as a Super Admin sees it: who deleted it and when, and Restore. */
+function DeletedLine({ m, onRestore }: { m: WAMessage; onRestore?: (m: WAMessage) => void }) {
+  if (!m.deleted) return null;
+  return (
+    <p className="mt-1 flex flex-wrap items-center justify-end gap-x-2 text-[11px] font-medium text-rose-600 dark:text-rose-400">
+      <Trash2 className="h-3 w-3" />Deleted{m.deleted.byName ? ` by ${m.deleted.byName}` : ""} · {new Date(m.deleted.at).toLocaleString("en-GB", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })}
+      {onRestore && <button type="button" onClick={() => onRestore(m)} className="flex items-center gap-1 text-primary hover:underline"><RotateCcw className="h-3 w-3" />Restore</button>}
+    </p>
+  );
 }
 
 /** The ticks on one of ours, as on WhatsApp: one sent, two delivered, two blue read. Nothing where WhatsApp never said. */
@@ -145,10 +183,11 @@ function FailedActions({ m, onRetry, onRemove }: { m: WAMessage; onRetry?: (m: W
   );
 }
 
-export function MessageBubble({ m, onForward, onReact, onRetry, onRemove }: { m: WAMessage } & MessageActions) {
+export function MessageBubble({ m, onForward, onReact, onRetry, onRemove, onDelete, onRestore }: { m: WAMessage } & MessageActions) {
   const out = m.direction === "out";
-  // What can be done to it: nothing while it hasn't gone, and a call is only a line.
-  const live = !m.pending && !m.call;
+  // What can be done to it: nothing while it hasn't gone or once it is deleted, and a call is only a line.
+  const live = !m.pending && !m.call && !m.deleted;
+  const deletable = !m.pending && !m.deleted && !!onDelete;
   const label = m.media && ["📷 Photo", "🎥 Video", "🎵 Audio", "🎤 Voice note", "🔖 Sticker"].includes(m.body);
   if (m.media?.type === "sticker" && m.media.url) {
     // A sticker stands on its own, as on WhatsApp: no bubble, its time underneath.
@@ -160,9 +199,11 @@ export function MessageBubble({ m, onForward, onReact, onRetry, onRemove }: { m:
             {out && m.sentByName ? `${m.sentByName} · ` : ""}{time(m.at)}<Ticks m={m} />
           </span>
           <Reactions m={m} out={out} />
+          <DeletedLine m={m} onRestore={onRestore} />
         </div>
         {onForward && live && <ForwardButton out={out} onClick={() => onForward(m)} />}
         {onReact && live && <ReactButton m={m} out={out} onReact={onReact} />}
+        {deletable && <DeleteButton m={m} out={out} onDelete={onDelete!} />}
       </div>
     );
   }
@@ -173,6 +214,7 @@ export function MessageBubble({ m, onForward, onReact, onRetry, onRemove }: { m:
         "rounded-2xl px-3 py-2 text-sm shadow-sm",
         (m.pending === "sending" || m.pending === "queued") && "opacity-70",
         m.call?.status === "missed" && "font-medium text-rose-700 dark:text-rose-300",
+        m.deleted && "opacity-60 outline-dashed outline-1 outline-rose-400",
         m.pending === "failed" && "ring-1 ring-rose-400",
         out ? "rounded-br-md bg-[#d9fdd3] text-slate-900 dark:bg-emerald-900/70 dark:text-emerald-50" : "rounded-bl-md bg-white text-slate-900 dark:bg-zinc-800 dark:text-zinc-100",
       )}>
@@ -185,15 +227,17 @@ export function MessageBubble({ m, onForward, onReact, onRetry, onRemove }: { m:
       </div>
       <Reactions m={m} out={out} />
       <FailedActions m={m} onRetry={onRetry} onRemove={onRemove} />
+      <DeletedLine m={m} onRestore={onRestore} />
      </div>
       {onForward && live && <ForwardButton out={out} onClick={() => onForward(m)} />}
       {onReact && live && <ReactButton m={m} out={out} onReact={onReact} />}
+      {deletable && <DeleteButton m={m} out={out} onDelete={onDelete!} />}
     </div>
   );
 }
 
 /** A chat's messages, with a line for each day, kept scrolled to the newest. */
-export function Thread({ messages = [], empty = "No messages yet", className = "", onForward, onReact, onRetry, onRemove }: {
+export function Thread({ messages = [], empty = "No messages yet", className = "", onForward, onReact, onRetry, onRemove, onDelete, onRestore }: {
   messages?: WAMessage[]; empty?: string; className?: string;
   /** Forward on each message — where the reader has a linked WhatsApp of their own to send it from. */
 } & MessageActions) {
@@ -208,7 +252,7 @@ export function Thread({ messages = [], empty = "No messages yet", className = "
           {dayOf(m.at) !== dayOf(messages[i - 1]?.at) && (
             <div className="flex justify-center"><span className="rounded-md bg-background/90 px-2 py-0.5 text-[11px] text-muted-foreground shadow-sm">{dayLabel(m.at)}</span></div>
           )}
-          <MessageBubble m={m} onForward={onForward} onReact={onReact} onRetry={onRetry} onRemove={onRemove} />
+          <MessageBubble m={m} onForward={onForward} onReact={onReact} onRetry={onRetry} onRemove={onRemove} onDelete={onDelete} onRestore={onRestore} />
         </Fragment>
       ))}
       <div ref={end} />
