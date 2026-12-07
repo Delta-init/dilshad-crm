@@ -11,8 +11,8 @@ import { Switch } from "@/components/ui/switch";
 import { listItemVariants } from "@/lib/animations";
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
-import { errMsg, useSaveTeamWhatsApp, useTeamWhatsApp, type WAFirstReplyItem, type WAFollowupStep, type WAKeywordRule, type WASavedGroup } from "@/hooks/useWhatsApp";
-import { FirstReplyEditor, KeywordRepliesEditor, SavedGroupsEditor, StepsEditor } from "@/components/whatsapp/MessageEditors";
+import { errMsg, useSaveTeamWhatsApp, useTeamWhatsApp, type WAFirstReplyItem, type WAFollowupStep, type WAKeywordRule, type WASavedGroup, type WAStatusRule } from "@/hooks/useWhatsApp";
+import { FirstReplyEditor, KeywordRepliesEditor, SavedGroupsEditor, StatusRulesEditor, StepsEditor } from "@/components/whatsapp/MessageEditors";
 
 /*
  * A team's WhatsApp (the owner, 2026-11-08: "by the team, on the team's page"): its automatic follow-ups — on or off,
@@ -46,21 +46,24 @@ export function TeamWhatsAppTab({ teamId }: { teamId: string }) {
   const [groups, setGroups] = useState<WASavedGroup[]>([]);
   const [kwOn, setKwOn] = useState(false);
   const [rules, setRules] = useState<WAKeywordRule[]>([]);
+  const [stOn, setStOn] = useState(false);
+  const [stRules, setStRules] = useState<WAStatusRule[]>([]);
   const load = () => {
     if (!data) return;
     setEnabled(data.enabled); setLimit(data.dailyLimit); setSteps(data.steps);
     setFrOn(data.firstReply.enabled); setFrItems(data.firstReply.items); setFrSkip((data.firstReply.skipWords ?? []).join("\n")); setGroups(data.savedGroups ?? []);
     setKwOn(data.keywordReplies?.enabled ?? false); setRules(data.keywordReplies?.rules ?? []);
+    setStOn(data.statusRules?.enabled ?? false); setStRules(data.statusRules?.rules ?? []);
   };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(load, [data]);
 
   // Changed since it was loaded: the save bar shows.
   const skipWords = useMemo(() => Array.from(new Set(frSkip.split(/[\n,]/).map((w) => w.trim().toLowerCase().replace(/\s+/g, " ")).filter(Boolean))), [frSkip]);
-  const dirty = useMemo(() => !!data && JSON.stringify({ enabled, limit, steps, frOn, frItems, skipWords, groups, kwOn, rules })
+  const dirty = useMemo(() => !!data && JSON.stringify({ enabled, limit, steps, frOn, frItems, skipWords, groups, kwOn, rules, stOn, stRules })
     !== JSON.stringify({ enabled: data.enabled, limit: data.dailyLimit, steps: data.steps, frOn: data.firstReply.enabled, frItems: data.firstReply.items, skipWords: data.firstReply.skipWords ?? [], groups: data.savedGroups ?? [],
-      kwOn: data.keywordReplies?.enabled ?? false, rules: data.keywordReplies?.rules ?? [] }),
-  [data, enabled, limit, steps, frOn, frItems, skipWords, groups, kwOn, rules]);
+      kwOn: data.keywordReplies?.enabled ?? false, rules: data.keywordReplies?.rules ?? [], stOn: data.statusRules?.enabled ?? false, stRules: data.statusRules?.rules ?? [] }),
+  [data, enabled, limit, steps, frOn, frItems, skipWords, groups, kwOn, rules, stOn, stRules]);
 
   if (isLoading) return <div className="flex justify-center py-16"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>;
   if (isError || !data) return <p className="py-16 text-center text-sm text-muted-foreground">{errMsg(error, "Couldn't load this team's WhatsApp settings")}</p>;
@@ -74,7 +77,11 @@ export function TeamWhatsAppTab({ teamId }: { teamId: string }) {
     try {
       if (groups.some((g) => !g.name.trim())) { toast.error("Give every saved-messages group a name"); return; }
       if (rules.some((x) => !x.keywords.length || !x.reply)) { toast.error("Each keyword reply needs a word and a saved message"); return; }
-      const r = await save.mutateAsync({ teamId, enabled, dailyLimit: limit, steps, firstReply: { enabled: frOn, items: frItems, skipWords }, savedGroups: groups, keywordReplies: { enabled: kwOn, rules } });
+      if (stRules.some((x) => !x.keywords.length || !x.status || (x.status === "lost" && !x.lostReason))) { toast.error("Each status rule needs a word and a status"); return; }
+      if (stOn && !stRules.length) { toast.error("Add a status rule, or switch them off"); return; }
+      // An older server has no status rules: nothing of them is sent to it.
+      const r = await save.mutateAsync({ teamId, enabled, dailyLimit: limit, steps, firstReply: { enabled: frOn, items: frItems, skipWords }, savedGroups: groups, keywordReplies: { enabled: kwOn, rules },
+        ...(data.statusRules ? { statusRules: { enabled: stOn, rules: stRules } } : {}) });
       toast.success(`Saved — follow-ups ${r.enabled ? "on" : "off"}, first reply ${r.firstReply.enabled ? "on" : "off"} for ${data.team.name}`);
     } catch (e) { toast.error(errMsg(e, "Not saved")); }
   };
@@ -98,6 +105,7 @@ export function TeamWhatsAppTab({ teamId }: { teamId: string }) {
               <Chip on={data.enabled} label="Follow-ups" />
               <Chip on={data.firstReply.enabled} label="First reply" />
               <Chip on={!!data.keywordReplies?.enabled} label="Keyword replies" />
+              <Chip on={!!data.statusRules?.enabled} label="Status rules" />
             </div>
           </CardContent>
           {(!canEdit || !data.saved || data.updatedByName) && (
@@ -190,6 +198,18 @@ export function TeamWhatsAppTab({ teamId }: { teamId: string }) {
             <CardContent><KeywordRepliesEditor on={kwOn} setOn={setKwOn} rules={rules} setRules={setRules} groups={groups} /></CardContent>
           </Card>
         </motion.div>
+
+        {/* Status from their reply (2026-12-07) — only once the server knows them */}
+        {data.statusRules && (
+          <motion.div variants={listItemVariants} initial="hidden" animate="visible">
+            <Card>
+              <CardHeader className="pb-3">
+                <CardTitle className="flex items-center gap-2 text-base"><KeyRound className="h-4 w-4 text-primary" />Status from their reply</CardTitle>
+              </CardHeader>
+              <CardContent><StatusRulesEditor on={stOn} setOn={setStOn} rules={stRules} setRules={setStRules} /></CardContent>
+            </Card>
+          </motion.div>
+        )}
       </fieldset>
 
       {/* Save bar — when something changed */}

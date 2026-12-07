@@ -1565,3 +1565,4 @@ Removed: `useUpdateCallNotConnected`, `useUpdateCallCount` (the counts come from
 - 2026-12-07 `useWhatsApp.ts` — `useWhatsAppDeleteMessage()` (`remove` → `DELETE /whatsapp/messages/:id`, `restore` →
   `POST /whatsapp/messages/:id/restore`). `WAMessage` gains `deleted: { byName, at } | null` (set only for a Super Admin).
 - 2026-12-07 `useWhatsApp.ts` — `WAChat` gains `firstReply?: boolean`, `followups?: number[]` (for the chat list's filters).
+- 2026-12-07 `useWhatsApp.ts` — `WAStatusRule`; `WATeamSettings.statusRules?`; `useSaveTeamWhatsApp` sends `statusRules` when given.

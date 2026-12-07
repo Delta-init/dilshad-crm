@@ -81,8 +81,12 @@ export interface WATeamSettings {
   savedGroups: WASavedGroup[];
   /** Keyword replies (2026-11-08): a message with one of a rule's words gets its saved message a minute on. */
   keywordReplies: { enabled: boolean; startedAt: string | null; rules: WAKeywordRule[] };
+  /** Status from their reply (2026-12-07): a lead's message with one of a rule's words sets the lead's status (absent from an older server). */
+  statusRules?: { enabled: boolean; startedAt: string | null; rules: WAStatusRule[] };
   updatedByName: string; updatedAt: string | null;
 }
+/** `status`: lost | wrong_number | callback | pending_response; `lostReason` when lost. */
+export interface WAStatusRule { id?: string; keywords: string[]; status: string; lostReason: string }
 /** `reply`: "saved:<message id>" or "group:<group id>". */
 export interface WAKeywordRule { id?: string; keywords: string[]; reply: string; onceDays: number }
 export interface WASavedItem { id?: string; title: string; text: string; file: WAFollowupStep["file"]; voice: boolean }
@@ -323,9 +327,10 @@ export function useSaveTeamWhatsApp() {
   const refresh = useRefresh();
   return useMutation({
     mutationFn: async (v: { teamId: string; enabled: boolean; dailyLimit: number; steps: WAFollowupStep[]; firstReply: { enabled: boolean; items: WAFirstReplyItem[]; skipWords?: string[] }; savedGroups: WASavedGroup[];
-      keywordReplies: { enabled: boolean; rules: WAKeywordRule[] } }) =>
+      keywordReplies: { enabled: boolean; rules: WAKeywordRule[] }; statusRules?: { enabled: boolean; rules: WAStatusRule[] } }) =>
       data<WATeamSettings>(await api.put(`/whatsapp/followups/team/${v.teamId}`, {
         enabled: v.enabled, dailyLimit: v.dailyLimit, steps: v.steps, firstReply: v.firstReply, savedGroups: v.savedGroups, keywordReplies: v.keywordReplies,
+        ...(v.statusRules ? { statusRules: v.statusRules } : {}),
       })),
     onSuccess: refresh,
   });

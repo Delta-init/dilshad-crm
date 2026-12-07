@@ -11,7 +11,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
-import { errMsg, useUploadFollowupFile, type WAFirstReplyItem, type WAFollowupStep, type WAKeywordRule, type WASavedGroup, type WASavedItem } from "@/hooks/useWhatsApp";
+import { errMsg, useUploadFollowupFile, type WAFirstReplyItem, type WAFollowupStep, type WAKeywordRule, type WAStatusRule, type WASavedGroup, type WASavedItem } from "@/hooks/useWhatsApp";
 
 /*
  * The WhatsApp message editors (2026-10-27 → 2026-11-08): the follow-up steps (each so long after the one before, its
@@ -251,7 +251,7 @@ export function SavedGroupsEditor({ groups, setGroups }: { groups: WASavedGroup[
 // Letters and digits of any script kept, the rest a space (the server does the same with Unicode classes).
 const flat = (v: string) => ` ${v.toLowerCase().normalize("NFKC").replace(/[^0-9a-z\u00c0-\uffff]+/g, " ").replace(/[\u2000-\u206f\u3000-\u303f]+/g, " ").replace(/\s+/g, " ").trim()} `;
 /** As the server matches (followups.ts matchKeyword): a rule's word or phrase, whole, anywhere — the first rule wins. */
-export function matchRule(text: string, rules: WAKeywordRule[]): { index: number; keyword: string } | null {
+export function matchRule(text: string, rules: { keywords: string[] }[]): { index: number; keyword: string } | null {
   const t = flat(text);
   for (let index = 0; index < rules.length; index++) {
     const k = rules[index]!.keywords.find((w) => flat(w).trim() && t.indexOf(flat(w)) >= 0);
@@ -348,6 +348,113 @@ export function KeywordRepliesEditor({ on, setOn, rules, setRules, groups }: {
           {test.trim() && (
             <p className="text-xs">
               {hit ? <>Matches <b>&ldquo;{hit.keyword}&rdquo;</b> → sends <b>{labelOf(rules[hit.index]!.reply) ?? "(no saved message picked)"}</b></> : "No keyword reply would go."}
+            </p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+
+/* ── Status from their reply (2026-12-07) ──────────────────────────────── */
+
+export const STATUS_RULE_STATUSES = [
+  { value: "lost", label: "Lost" }, { value: "wrong_number", label: "Wrong Number" },
+  { value: "callback", label: "Call Back" }, { value: "pending_response", label: "Pending Response" },
+];
+const STATUS_RULE_REASONS = [
+  { value: "not_interested", label: "Not Interested" }, { value: "price_too_high", label: "Price Too High" }, { value: "competitor", label: "Chose Competitor" },
+  { value: "budget_issue", label: "Budget Issue" }, { value: "wrong_timing", label: "Wrong Timing" }, { value: "unresponsive", label: "Unresponsive" }, { value: "other", label: "Other" },
+];
+
+/**
+ * Status rules: when a lead's WhatsApp message has one of a rule's words or phrases in it, the lead's status is set at
+ * once — only a lead still being worked, never a student or a closed one. The first rule that matches wins.
+ */
+export function StatusRulesEditor({ on, setOn, rules, setRules }: {
+  on: boolean; setOn: (v: boolean) => void; rules: WAStatusRule[]; setRules: (f: (r: WAStatusRule[]) => WAStatusRule[]) => void;
+}) {
+  const [typing, setTyping] = useState<Record<number, string>>({});
+  const [test, setTest] = useState("");
+  const setRule = (i: number, patch: Partial<WAStatusRule>) => setRules((r) => r.map((x, k) => (k === i ? { ...x, ...patch } : x)));
+  const addWords = (i: number, raw: string) => {
+    const words = raw.split(/[,\n]/).map((w) => w.trim().toLowerCase().replace(/\s+/g, " ")).filter(Boolean);
+    if (!words.length) return;
+    setRule(i, { keywords: Array.from(new Set(rules[i]!.keywords.concat(words))).slice(0, 20) });
+    setTyping((t) => ({ ...t, [i]: "" }));
+  };
+  const labelOf = (v: string) => STATUS_RULE_STATUSES.find((o) => o.value === v)?.label ?? v;
+  const hit = test.trim() ? matchRule(test, rules) : null;
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center justify-between gap-3">
+        <p className="text-xs text-muted-foreground">
+          When a lead&apos;s message has one of these words or phrases, the lead&apos;s status changes at once and its holder is told — the lead&apos;s history shows the message that did it.
+          Only leads still being worked (not closed, lost, with a meeting, or students). The first rule that matches wins.
+        </p>
+        <Switch checked={on} onCheckedChange={setOn} aria-label="Change the status from their reply" />
+      </div>
+      <p className="flex items-start gap-1.5 rounded-md bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
+        <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+        A phrase is matched wherever it appears: &quot;not interested&quot; also matches &quot;not interested in forex, tell me about AI&quot;. Use whole phrases, and check the leads it moves.
+      </p>
+      {rules.map((r, i) => (
+        <div key={r.id ?? `new-${i}`} className="space-y-2 rounded-lg border p-3">
+          <div className="flex items-center gap-2 text-sm">
+            <KeyRound className="h-4 w-4 text-primary" /><span className="font-medium">When their message says</span>
+            <span className="ml-auto flex gap-1">
+              <Button type="button" size="icon" variant="ghost" className="h-7 w-7" disabled={i === 0} aria-label="Move up" onClick={() => setRules((x) => { const n = [...x]; const [y] = n.splice(i, 1); n.splice(i - 1, 0, y!); return n; })}><ArrowUp className="h-3.5 w-3.5" /></Button>
+              <Button type="button" size="icon" variant="ghost" className="h-7 w-7" aria-label="Remove the status rule" onClick={() => setRules((x) => x.filter((_, k) => k !== i))}><Trash2 className="h-3.5 w-3.5" /></Button>
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5 rounded-md border bg-background p-1.5">
+            {r.keywords.map((k) => {
+              const risky = k.length < 3 || TOO_COMMON.has(k);
+              return (
+                <span key={k} title={risky ? "Very short or common — it would move almost every lead" : ""}
+                  className={cn("inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs", risky ? "bg-amber-500/15 text-amber-700 dark:text-amber-400" : "bg-primary/10 text-primary")}>
+                  {risky && <AlertTriangle className="h-3 w-3" />}{k}
+                  <button type="button" aria-label={`Remove ${k}`} onClick={() => setRule(i, { keywords: r.keywords.filter((x) => x !== k) })}><X className="h-3 w-3" /></button>
+                </span>
+              );
+            })}
+            <input value={typing[i] ?? ""} placeholder={r.keywords.length ? "add another…" : "not interested, stop messaging — Enter after each"}
+              onChange={(e) => (/,/.test(e.target.value) ? addWords(i, e.target.value) : setTyping((t) => ({ ...t, [i]: e.target.value })))}
+              onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addWords(i, typing[i] ?? ""); } }}
+              onBlur={() => addWords(i, typing[i] ?? "")}
+              className="min-w-[10rem] flex-1 bg-transparent px-1 text-sm outline-none" />
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <span className="text-muted-foreground">set the lead to</span>
+            <Select value={r.status} onValueChange={(v) => setRule(i, { status: v, lostReason: v === "lost" ? r.lostReason || "not_interested" : "" })}>
+              <SelectTrigger className="h-8 w-44"><SelectValue placeholder="Pick a status" /></SelectTrigger>
+              <SelectContent>{STATUS_RULE_STATUSES.map((o) => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}</SelectContent>
+            </Select>
+            {r.status === "lost" && (
+              <>
+                <span className="text-muted-foreground">— reason</span>
+                <Select value={r.lostReason} onValueChange={(v) => setRule(i, { lostReason: v })}>
+                  <SelectTrigger className="h-8 w-44"><SelectValue placeholder="Why" /></SelectTrigger>
+                  <SelectContent>{STATUS_RULE_REASONS.map((o) => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}</SelectContent>
+                </Select>
+              </>
+            )}
+          </div>
+        </div>
+      ))}
+      {rules.length < 20 && (
+        <Button type="button" size="sm" variant="outline" className="gap-1.5" onClick={() => setRules((x) => [...x, { keywords: [], status: "lost", lostReason: "not_interested" }])}>
+          <Plus className="h-3.5 w-3.5" />Add a status rule
+        </Button>
+      )}
+      {rules.length > 0 && (
+        <div className="space-y-1.5 rounded-lg border border-dashed p-3">
+          <p className="text-xs font-medium">Try a message</p>
+          <Input value={test} onChange={(e) => setTest(e.target.value)} placeholder="Type what a lead might write…" className="h-8" />
+          {test.trim() && (
+            <p className="text-xs text-muted-foreground">
+              {hit ? <>Matches <span className="font-medium text-foreground">&quot;{hit.keyword}&quot;</span> → the lead becomes <span className="font-medium text-foreground">{labelOf(rules[hit.index]!.status)}</span></> : "No rule matches — the status stays."}
             </p>
           )}
         </div>

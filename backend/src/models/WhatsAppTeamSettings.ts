@@ -13,6 +13,8 @@ export interface ISavedItem { _id: Types.ObjectId; title: string; text: string; 
 export interface ISavedGroup { _id: Types.ObjectId; name: string; items: ISavedItem[] }
 /** `reply`: "saved:<item id>" or "group:<group id>" — one of the team's saved messages, or a whole group in order. */
 export interface IKeywordRule { _id: Types.ObjectId; keywords: string[]; reply: string; onceDays: number }
+/** A status rule (2026-12-07): a message with one of these words puts the lead in `status` (`lostReason` when lost). */
+export interface IStatusRule { _id: Types.ObjectId; keywords: string[]; status: string; lostReason: string }
 
 export interface IWhatsAppTeamSettings {
   _id: Types.ObjectId;
@@ -34,6 +36,11 @@ export interface IWhatsAppTeamSettings {
    * (or whole group) a minute later, any hour, unless a person answered — once per chat per rule in `onceDays`.
    */
   keywordReplies: { enabled: boolean; startedAt: Date | null; rules: IKeywordRule[] };
+  /**
+   * Status from their reply (2026-12-07: "if they're not interested … the lead's status will change by itself"): a
+   * message from a lead still being worked with one of a rule's words or phrases in it sets that rule's status at once.
+   */
+  statusRules?: { enabled: boolean; startedAt: Date | null; rules: IStatusRule[] };
   updatedByName: string;
   updatedAt: Date;
 }
@@ -95,6 +102,18 @@ const settingsSchema = new Schema<IWhatsAppTeamSettings>(
           keywords: { type: [String], default: [] },
           reply: { type: String, required: true },
           onceDays: { type: Number, default: 7 },
+        })],
+        default: [],
+      },
+    },
+    statusRules: {
+      enabled: { type: Boolean, default: false },
+      startedAt: { type: Date, default: null },
+      rules: {
+        type: [new Schema<IStatusRule>({
+          keywords: { type: [String], default: [] },
+          status: { type: String, required: true },
+          lostReason: { type: String, default: "" },
         })],
         default: [],
       },

@@ -6,7 +6,7 @@ import { Team } from "../../models/Team.js";
 import { User } from "../../models/User.js";
 import { WhatsAppLink, WhatsAppMessage } from "../../models/WhatsAppMessage.js";
 import { type IFirstReplyItem, type IFollowupStep, type IWhatsAppFollowupSettings } from "../../models/WhatsAppFollowupSettings.js";
-import { WhatsAppTeamSettings, type IKeywordRule, type ISavedGroup } from "../../models/WhatsAppTeamSettings.js";
+import { WhatsAppTeamSettings, type IKeywordRule, type ISavedGroup, type IStatusRule } from "../../models/WhatsAppTeamSettings.js";
 import { teamsOf } from "../../models/leadTeamOnAssign.js";
 import { getAppSettings, isWithinWorkingHours } from "../settingsService.js";
 import { isStudentKey, studentKeys } from "./chatExtras.js";
@@ -71,6 +71,8 @@ export type TeamWa = {
   savedGroups: SavedGroup[];
   /** Keyword replies (2026-11-08). */
   keywordReplies: { enabled: boolean; startedAt: Date | null; rules: KeywordRule[] };
+  /** Status from their reply (2026-12-07). */
+  statusRules: { enabled: boolean; startedAt: Date | null; rules: StatusRule[] };
   updatedByName: string; updatedAt: Date | null;
   /** False: never set — everything off, the steps shown are the suggested ones. */
   saved: boolean;
@@ -78,9 +80,11 @@ export type TeamWa = {
 export type SavedItem = { id: string; title: string; text: string; file: { file: string; name: string; mime: string; size: number } | null; voice: boolean };
 export type SavedGroup = { id: string; name: string; items: SavedItem[] };
 export type KeywordRule = { id: string; keywords: string[]; reply: string; onceDays: number };
+export type StatusRule = { id: string; keywords: string[]; status: string; lostReason: string };
 const NOTHING = (team: string): TeamWa => ({
   team, enabled: false, startedAt: null, dailyLimit: DEFAULT_DAILY_LIMIT, steps: DEFAULT_STEPS,
   firstReply: { enabled: false, startedAt: null, items: [], skipWords: [] }, savedGroups: [], keywordReplies: { enabled: false, startedAt: null, rules: [] },
+  statusRules: { enabled: false, startedAt: null, rules: [] },
   updatedByName: "", updatedAt: null, saved: false,
 });
 
@@ -124,6 +128,11 @@ export async function allTeamWa(fresh = false): Promise<Map<string, TeamWa>> {
       enabled: d.keywordReplies?.enabled ?? false,
       startedAt: d.keywordReplies?.startedAt ?? null,
       rules: (d.keywordReplies?.rules ?? []).map((r) => ({ id: String(r._id), keywords: r.keywords ?? [], reply: r.reply, onceDays: r.onceDays ?? 7 })),
+    },
+    statusRules: {
+      enabled: d.statusRules?.enabled ?? false,
+      startedAt: d.statusRules?.startedAt ?? null,
+      rules: (d.statusRules?.rules ?? []).map((r) => ({ id: String(r._id), keywords: r.keywords ?? [], status: r.status, lostReason: r.lostReason ?? "" })),
     },
     updatedByName: d.updatedByName ?? "",
     updatedAt: d.updatedAt ?? null,
@@ -273,8 +282,39 @@ function parseKeywordReplies(input: unknown, groups: ISavedGroup[], before: Team
   return { enabled: on, rules, startedAt: on ? (before.enabled && before.startedAt ? before.startedAt : new Date()) : null };
 }
 
+/** The statuses a status rule may set, and the reasons a lost one may carry (models/Lead.ts). */
+export const STATUS_RULE_STATUSES = ["lost", "wrong_number", "callback", "pending_response"] as const;
+const LOST_REASONS = new Set(["price_too_high", "not_interested", "competitor", "unresponsive", "budget_issue", "wrong_timing", "other"]);
+/** A lead still being worked: only these are moved by a status rule — never a closed, lost or repeated one, or one with a meeting. */
+const WORKED = new Set(["new", "assigned", "pending_response", "followup", "callback", "not_connected", "cnc", "mia"]);
+
+/**
+ * Status rules as sent by the screen, checked: 0–20 rules, each 1–20 words or phrases of 2–60 letters (kept in lower
+ * case), a status a rule may set, and for Lost its reason. Switched on now, only messages from now on.
+ */
+function parseStatusRules(input: unknown, before: TeamWa["statusRules"]): { enabled: boolean; startedAt: Date | null; rules: IStatusRule[] } {
+  const sr = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
+  const raw = Array.isArray(sr.rules) ? sr.rules : [];
+  if (raw.length > 20) throw new FollowupError("At most 20 status rules");
+  const rules = raw.map((x, i) => {
+    const r = (x ?? {}) as Record<string, unknown>;
+    const keywords = [...new Set((Array.isArray(r.keywords) ? r.keywords : []).map((k) => String(k ?? "").trim().toLowerCase().replace(/\s+/g, " ")).filter(Boolean))];
+    if (!keywords.length || keywords.length > 20) throw new FollowupError(`Status rule ${i + 1}: 1 to 20 words or phrases`);
+    const short = keywords.find((k) => k.length < 2 || k.length > 60);
+    if (short !== undefined) throw new FollowupError(`Status rule ${i + 1}: "${short}" — 2 to 60 letters`);
+    const status = String(r.status ?? "");
+    if (!(STATUS_RULE_STATUSES as readonly string[]).includes(status)) throw new FollowupError(`Status rule ${i + 1}: pick the status it sets`);
+    const lostReason = status === "lost" ? String(r.lostReason ?? "") : "";
+    if (status === "lost" && !LOST_REASONS.has(lostReason)) throw new FollowupError(`Status rule ${i + 1}: pick why the lead is lost`);
+    return { _id: typeof r.id === "string" && /^[a-f0-9]{24}$/.test(r.id) ? new Types.ObjectId(r.id) : new Types.ObjectId(), keywords, status, lostReason };
+  });
+  const on = sr.enabled === true;
+  if (on && !rules.length) throw new FollowupError("Add a status rule, or switch them off");
+  return { enabled: on, rules, startedAt: on ? (before.enabled && before.startedAt ? before.startedAt : new Date()) : null };
+}
+
 /** The first rule a message matches: one of its words or phrases, whole, anywhere in it — case and accents aside. */
-export function matchKeyword(text: string, rules: KeywordRule[]): { rule: KeywordRule; keyword: string } | null {
+export function matchKeyword<R extends { keywords: string[] }>(text: string, rules: R[]): { rule: R; keyword: string } | null {
   const t = ` ${text.toLowerCase().normalize("NFKC").replace(/[^\p{L}\p{N}]+/gu, " ")} `;
   for (const rule of rules) {
     for (const k of rule.keywords) {
@@ -302,9 +342,11 @@ export async function saveTeamWa(teamId: string, input: Record<string, unknown>,
   const savedGroups = Array.isArray(input.savedGroups) ? parseSavedGroups(input.savedGroups) : parseSavedGroups(before.savedGroups);
   // Keyword replies: as sent, or as they were (each still pointing at a saved message being kept).
   const keywordReplies = parseKeywordReplies(input.keywordReplies && typeof input.keywordReplies === "object" ? input.keywordReplies : before.keywordReplies, savedGroups, before.keywordReplies);
+  // Status rules: as sent, or as they were when the screen sends none (an older screen).
+  const statusRules = parseStatusRules(input.statusRules && typeof input.statusRules === "object" ? input.statusRules : before.statusRules, before.statusRules);
   await WhatsAppTeamSettings.updateOne({ team: new Types.ObjectId(teamId) }, {
     $set: {
-      team: new Types.ObjectId(teamId), enabled, steps, dailyLimit: limit, firstReply, savedGroups, keywordReplies, updatedByName: byName,
+      team: new Types.ObjectId(teamId), enabled, steps, dailyLimit: limit, firstReply, savedGroups, keywordReplies, statusRules, updatedByName: byName,
       startedAt: enabled ? (before.enabled && before.startedAt ? before.startedAt : new Date()) : null,
     },
   }, { upsert: true });
@@ -669,6 +711,55 @@ export function resetFollowupPacingForCheck(): void {
 }
 
 /* ── Keyword replies (2026-11-08) ───────────────────────────────────────── */
+
+/* ── Status from their reply (2026-12-07) ───────────────────────────────── */
+
+const STATUS_HITS = "whatsapp_status_hits";
+const STATUS_LABEL: Record<string, string> = { lost: "Lost", wrong_number: "Wrong Number", callback: "Call Back", pending_response: "Pending Response" };
+
+/**
+ * A message just received on someone's WhatsApp: when their team's status rules are on and it matches one, the lead of
+ * that number — one still being worked, not a student — is put in the rule's status at once (once per message), as a
+ * person would from the lead's page (LeadService.updateLeadStatus, in the name of the lead's holder). The lead's log
+ * says it was automatic and which words did it; its holder is told, with the way back being the status picker.
+ */
+export async function applyStatusRule(ownerId: string, key: string, chat: string, messageId: string, text: string): Promise<{ lead: string; status: string } | null> {
+  const team = await teamWaOfPerson(ownerId);
+  const sr = team?.statusRules;
+  if (!team || !sr?.enabled || !sr.startedAt || Date.now() < sr.startedAt.getTime() || !sr.rules.length) return null;
+  const hit = matchKeyword(text, sr.rules);
+  if (!hit) return null;
+  if (await isStudentKey(key)) return null;
+  const leadId = (await leadsByKey()).get(key);
+  if (!leadId) return null;
+  const lead = await Lead.findById(leadId).select("name status assignedTo").lean<{ name?: string; status?: string; assignedTo?: Types.ObjectId | null } | null>();
+  const from = String(lead?.status ?? "");
+  if (!lead || !WORKED.has(from) || from === hit.rule.status) return null;
+  const col = WhatsAppMessage.db.collection(STATUS_HITS);
+  const noted = await col.insertOne({
+    _id: messageId as never, owner: new Types.ObjectId(ownerId), team: team.team, key, chat, lead: leadId, rule: hit.rule.id, keyword: hit.keyword,
+    from, to: hit.rule.status, at: new Date(),
+  }).then(() => true).catch(() => false);   // this message did it already
+  if (!noted) return null;
+  const holder = lead.assignedTo ? String(lead.assignedTo) : ownerId;
+  const said = text.replace(/\s+/g, " ").trim().slice(0, 200);
+  const label = STATUS_LABEL[hit.rule.status] ?? hit.rule.status;
+  const { LeadService } = await import("../leadService.js");
+  await new LeadService().updateLeadStatus(String(leadId), hit.rule.status as never, holder, hit.rule.lostReason || undefined,
+    hit.rule.status === "lost" ? `Set automatically from their WhatsApp message: "${said}"` : undefined);
+  await Lead.updateOne({ _id: leadId }, { $push: { activityLogs: {
+    action: "status_changed",
+    description: `Status set to "${label}" automatically — their WhatsApp message had "${hit.keyword}": "${said}". Change the status back if that is wrong.`,
+    createdAt: new Date(),
+  } } });
+  const { notify } = await import("../notificationService.js");
+  void notify({
+    userIds: [holder], type: "status_changed", title: `${lead.name || "A lead"} → ${label} (automatic)`,
+    body: `Their WhatsApp message had "${hit.keyword}": "${said}". Change the status back if that is wrong.`,
+    url: `/leads/${String(leadId)}`, tag: `wa-status-${String(leadId)}`,
+  }).catch(() => undefined);
+  return { lead: String(leadId), status: hit.rule.status };
+}
 
 const HITS = "whatsapp_keyword_hits";
 let keywordRunning = false;

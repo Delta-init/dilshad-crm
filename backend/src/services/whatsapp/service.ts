@@ -372,6 +372,11 @@ export async function receive(owner: Owner, sock: WASocket, msg: WAMessage, opts
     await import("./followups.js").then((f) => f.noteKeywordHit(owner.id, key, kept.chat, kept.id, body, new Date(ts > 0 ? ts * 1000 : Date.now())))
       .catch((err) => console.warn("[whatsapp keyword reply] not noted", err instanceof Error ? err.message : err));
   }
+  // Words in it that say where the lead stands (2026-12-07): the team's status rules set the lead's status at once.
+  if (kept && !fromMe && !history && !opts.quiet && key && fresh && body) {
+    await import("./followups.js").then((f) => f.applyStatusRule(owner.id, key, kept.chat, kept.id, body))
+      .catch((err) => console.warn("[whatsapp status rule] not applied", err instanceof Error ? err.message : err));
+  }
   // A new message to them: a push to their phone and computer, and the open CRM refreshes its chats and count.
   if (kept && !fromMe && !history && !opts.quiet) {
     const { Lead } = await import("../../models/Lead.js");
