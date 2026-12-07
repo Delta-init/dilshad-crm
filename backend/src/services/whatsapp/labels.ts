@@ -2,6 +2,7 @@ import { Types } from "mongoose";
 import { WhatsAppChatLabel, WhatsAppLabel } from "../../models/WhatsAppLabel.js";
 import { WhatsAppMessage } from "../../models/WhatsAppMessage.js";
 import { emitToUser } from "../../socket.js";
+import { phoneKey } from "./leads.js";
 import { socketOf, WhatsAppError } from "./service.js";
 
 /* ────────────────────────────────────────────────────────────────────────────
@@ -44,7 +45,11 @@ export async function keepChatLabel(ownerId: string, a: { type?: string; chatId?
   } else {
     // The CRM's chat: the number's own, else the one a kept message of that private id is in.
     const chat = chatOfJid(jid) || (await WhatsAppMessage.findOne({ owner, jid }).select("chat").lean<{ chat?: string } | null>())?.chat || "";
-    await WhatsAppChatLabel.updateOne({ owner, jid, labelId }, { $set: { chat }, $setOnInsert: { at: new Date() } }, { upsert: true });
+    const put = await WhatsAppChatLabel.updateOne({ owner, jid, labelId }, { $set: { chat }, $setOnInsert: { at: new Date() } }, { upsert: true });
+    // Just put on (not one told again, and not the phone's old ones being loaded): its lead takes the label's status.
+    if (put.upsertedCount && chat && !syncing.has(ownerId)) {
+      await labelStatusToLead(ownerId, chat, labelId).catch((err) => console.warn("[whatsapp label] status not set", err instanceof Error ? err.message : err));
+    }
     // A label first heard of through a chat: there, nameless, until WhatsApp names it.
     await WhatsAppLabel.updateOne({ owner, labelId }, { $setOnInsert: { name: "", color: 0, deleted: false } }, { upsert: true });
   }
@@ -52,12 +57,37 @@ export async function keepChatLabel(ownerId: string, a: { type?: string; chatId?
   return true;
 }
 
-export type LabelView = { id: string; name: string; color: number };
+/**
+ * A label just put on a chat: when the label is tied to a lead status (setLabelStatus), the lead of that number — one
+ * still being worked, not a student — is put in it (the user, 2026-12-07: "labels map with the lead's status — when the
+ * label changes it changes the lead's status"). One way: a status changed in the CRM touches no label.
+ */
+export async function labelStatusToLead(ownerId: string, chat: string, labelId: string): Promise<{ lead: string; status: string } | null> {
+  const label = await WhatsAppLabel.findOne({ owner: oid(ownerId), labelId, deleted: { $ne: true } }).lean();
+  if (!label?.status || !/^\d{9,15}$/.test(chat)) return null;
+  const { movableLead, moveLeadAuto } = await import("./followups.js");
+  const lead = await movableLead(ownerId, phoneKey(chat), label.status);
+  if (!lead) return null;
+  await moveLeadAuto(lead, label.status, label.lostReason ?? "", `the WhatsApp label "${label.name || labelId}" was put on their chat`);
+  return { lead: String(lead.id), status: label.status };
+}
+
+/** A label tied to a lead status ("" unties it; Lost with its reason). Nothing moves until the label is next put on a chat. */
+export async function setLabelStatus(ownerId: string, labelId: string, status: string, lostReason: string): Promise<void> {
+  const { LABEL_STATUSES, isLostReason } = await import("./followups.js");
+  if (status && !(LABEL_STATUSES as readonly string[]).includes(status)) throw new WhatsAppError("A label can't set that status", 400);
+  if (status === "lost" && !isLostReason(lostReason)) throw new WhatsAppError("Pick why the lead is lost", 400);
+  const done = await WhatsAppLabel.updateOne({ owner: oid(ownerId), labelId, deleted: { $ne: true } }, { $set: { status, lostReason: status === "lost" ? lostReason : "" } });
+  if (!done.matchedCount) throw new WhatsAppError("No such label on this WhatsApp", 404);
+  emitToUser(ownerId, "whatsapp_update", { chat: "" });
+}
+
+export type LabelView = { id: string; name: string; color: number; status: string; lostReason: string };
 /** The account's labels (not the deleted ones), by name. */
 export async function labelsOf(ownerId: string): Promise<LabelView[]> {
   if (!Types.ObjectId.isValid(ownerId)) return [];
   const docs = await WhatsAppLabel.find({ owner: oid(ownerId), deleted: { $ne: true } }).lean();
-  return docs.map((d) => ({ id: d.labelId, name: d.name || `Label ${d.labelId}`, color: d.color ?? 0 }))
+  return docs.map((d) => ({ id: d.labelId, name: d.name || `Label ${d.labelId}`, color: d.color ?? 0, status: d.status ?? "", lostReason: d.lostReason ?? "" }))
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
 }
 
@@ -110,10 +140,12 @@ export async function syncLabels(ownerId: string): Promise<{ labels: number; cha
     await sock.authState.keys.set({ "app-state-sync-version": Object.fromEntries(names.map((n) => [n, null])) } as never);
     await sock.resyncAppState(names, true);
   } catch (err) {
+    syncing.delete(ownerId);
     throw new WhatsAppError(`WhatsApp didn't send the labels: ${err instanceof Error ? err.message : String(err)}`, 502);
-  } finally { syncing.delete(ownerId); }
-  // The events land a moment after the read.
+  }
+  // The events land a moment after the read — still the phone's old labels, which move no lead.
   await new Promise((r) => setTimeout(r, 1500));
+  syncing.delete(ownerId);
   const owner = oid(ownerId);
   return { labels: await WhatsAppLabel.countDocuments({ owner, deleted: { $ne: true } }), chats: (await WhatsAppChatLabel.distinct("jid", { owner })).length };
 }

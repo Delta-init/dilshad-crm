@@ -934,3 +934,4 @@ on the lead is marked done. `getUserLeadStats` also returns `meeting_done`.
   rules on an incoming message), `parseStatusRules`, `STATUS_RULE_STATUSES`; `matchKeyword` is generic over any rule with `keywords`.
 - 2026-12-07 `services/whatsapp/labels.ts` — `keepLabel`, `keepChatLabel`, `labelsOf`, `chatLabelsOf`, `setChatLabel`,
   `syncLabels`; `service.ts` gains `socketOf(userId)` (the linked socket while it is up).
+- 2026-12-07 `labels.ts` — `labelStatusToLead`, `setLabelStatus`; `followups.ts` — `movableLead`, `moveLeadAuto`, `LABEL_STATUSES`, `isLostReason`.

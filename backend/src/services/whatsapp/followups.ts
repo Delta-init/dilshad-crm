@@ -715,13 +715,48 @@ export function resetFollowupPacingForCheck(): void {
 /* ── Status from their reply (2026-12-07) ───────────────────────────────── */
 
 const STATUS_HITS = "whatsapp_status_hits";
-const STATUS_LABEL: Record<string, string> = { lost: "Lost", wrong_number: "Wrong Number", callback: "Call Back", pending_response: "Pending Response" };
+const STATUS_LABEL: Record<string, string> = { lost: "Lost", wrong_number: "Wrong Number", callback: "Call Back", pending_response: "Pending Response", not_connected: "Not Connected", cnc: "CNC", mia: "MIA" };
+
+/** The statuses a WhatsApp label may set (2026-12-07): those a rule may, and the other ones that need nothing more said. */
+export const LABEL_STATUSES = ["lost", "wrong_number", "callback", "pending_response", "not_connected", "cnc", "mia"] as const;
+export const isLostReason = (v: string) => LOST_REASONS.has(v);
+
+type MovableLead = { id: Types.ObjectId; name: string; from: string; holder: string };
+/** The lead of a number that something automatic may move to `status`: one still being worked, not a student, not there already. */
+export async function movableLead(ownerId: string, key: string, status: string): Promise<MovableLead | null> {
+  if (!key || await isStudentKey(key)) return null;
+  const leadId = (await leadsByKey()).get(key);
+  if (!leadId) return null;
+  const lead = await Lead.findById(leadId).select("name status assignedTo").lean<{ name?: string; status?: string; assignedTo?: Types.ObjectId | null } | null>();
+  const from = String(lead?.status ?? "");
+  if (!lead || !WORKED.has(from) || from === status) return null;
+  return { id: leadId, name: String(lead.name ?? ""), from, holder: lead.assignedTo ? String(lead.assignedTo) : ownerId };
+}
+
+/**
+ * That lead put in `status` by something automatic, as a person would from the lead's page (LeadService.updateLeadStatus,
+ * in the name of the lead's holder): the lead's log says it was automatic and `why`; its holder is told.
+ */
+export async function moveLeadAuto(lead: MovableLead, status: string, lostReason: string, why: string): Promise<void> {
+  const label = STATUS_LABEL[status] ?? status;
+  const { LeadService } = await import("../leadService.js");
+  await new LeadService().updateLeadStatus(String(lead.id), status as never, lead.holder, lostReason || undefined, status === "lost" ? `Set automatically — ${why}` : undefined);
+  await Lead.updateOne({ _id: lead.id }, { $push: { activityLogs: {
+    action: "status_changed",
+    description: `Status set to "${label}" automatically — ${why}. Change the status back if that is wrong.`,
+    createdAt: new Date(),
+  } } });
+  const { notify } = await import("../notificationService.js");
+  void notify({
+    userIds: [lead.holder], type: "status_changed", title: `${lead.name || "A lead"} → ${label} (automatic)`,
+    body: `${why.charAt(0).toUpperCase()}${why.slice(1)}. Change the status back if that is wrong.`,
+    url: `/leads/${String(lead.id)}`, tag: `wa-status-${String(lead.id)}`,
+  }).catch(() => undefined);
+}
 
 /**
  * A message just received on someone's WhatsApp: when their team's status rules are on and it matches one, the lead of
- * that number — one still being worked, not a student — is put in the rule's status at once (once per message), as a
- * person would from the lead's page (LeadService.updateLeadStatus, in the name of the lead's holder). The lead's log
- * says it was automatic and which words did it; its holder is told, with the way back being the status picker.
+ * that number — one still being worked, not a student — is put in the rule's status at once (once per message).
  */
 export async function applyStatusRule(ownerId: string, key: string, chat: string, messageId: string, text: string): Promise<{ lead: string; status: string } | null> {
   const team = await teamWaOfPerson(ownerId);
@@ -729,36 +764,16 @@ export async function applyStatusRule(ownerId: string, key: string, chat: string
   if (!team || !sr?.enabled || !sr.startedAt || Date.now() < sr.startedAt.getTime() || !sr.rules.length) return null;
   const hit = matchKeyword(text, sr.rules);
   if (!hit) return null;
-  if (await isStudentKey(key)) return null;
-  const leadId = (await leadsByKey()).get(key);
-  if (!leadId) return null;
-  const lead = await Lead.findById(leadId).select("name status assignedTo").lean<{ name?: string; status?: string; assignedTo?: Types.ObjectId | null } | null>();
-  const from = String(lead?.status ?? "");
-  if (!lead || !WORKED.has(from) || from === hit.rule.status) return null;
-  const col = WhatsAppMessage.db.collection(STATUS_HITS);
-  const noted = await col.insertOne({
-    _id: messageId as never, owner: new Types.ObjectId(ownerId), team: team.team, key, chat, lead: leadId, rule: hit.rule.id, keyword: hit.keyword,
-    from, to: hit.rule.status, at: new Date(),
+  const lead = await movableLead(ownerId, key, hit.rule.status);
+  if (!lead) return null;
+  const noted = await WhatsAppMessage.db.collection(STATUS_HITS).insertOne({
+    _id: messageId as never, owner: new Types.ObjectId(ownerId), team: team.team, key, chat, lead: lead.id, rule: hit.rule.id, keyword: hit.keyword,
+    from: lead.from, to: hit.rule.status, at: new Date(),
   }).then(() => true).catch(() => false);   // this message did it already
   if (!noted) return null;
-  const holder = lead.assignedTo ? String(lead.assignedTo) : ownerId;
   const said = text.replace(/\s+/g, " ").trim().slice(0, 200);
-  const label = STATUS_LABEL[hit.rule.status] ?? hit.rule.status;
-  const { LeadService } = await import("../leadService.js");
-  await new LeadService().updateLeadStatus(String(leadId), hit.rule.status as never, holder, hit.rule.lostReason || undefined,
-    hit.rule.status === "lost" ? `Set automatically from their WhatsApp message: "${said}"` : undefined);
-  await Lead.updateOne({ _id: leadId }, { $push: { activityLogs: {
-    action: "status_changed",
-    description: `Status set to "${label}" automatically — their WhatsApp message had "${hit.keyword}": "${said}". Change the status back if that is wrong.`,
-    createdAt: new Date(),
-  } } });
-  const { notify } = await import("../notificationService.js");
-  void notify({
-    userIds: [holder], type: "status_changed", title: `${lead.name || "A lead"} → ${label} (automatic)`,
-    body: `Their WhatsApp message had "${hit.keyword}": "${said}". Change the status back if that is wrong.`,
-    url: `/leads/${String(leadId)}`, tag: `wa-status-${String(leadId)}`,
-  }).catch(() => undefined);
-  return { lead: String(leadId), status: hit.rule.status };
+  await moveLeadAuto(lead, hit.rule.status, hit.rule.lostReason, `their WhatsApp message had "${hit.keyword}": "${said}"`);
+  return { lead: String(lead.id), status: hit.rule.status };
 }
 
 const HITS = "whatsapp_keyword_hits";

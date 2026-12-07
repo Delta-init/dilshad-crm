@@ -989,3 +989,7 @@ chat has a "Labels" picker to tick a label on or off (it changes on the phone to
 A Super Admin who picks another person on the WhatsApp page gets the message box there: text, files, saved messages,
 forward, reactions, retry/remove and labels go from that person's number, under a banner "You are sending from X's
 WhatsApp". Team leaders and the Sales Manager stay read only.
+
+## WhatsApp labels → lead status (2026-12-07)
+In a chat's Labels list each label has a status picker ("No status", Lost · reason, Wrong Number, Call Back, Pending
+Response, Not Connected, CNC, MIA). A label with a status moves the lead to it when the label is put on their chat.

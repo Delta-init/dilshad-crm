@@ -15,6 +15,9 @@ export interface IWhatsAppLabel {
   /** WhatsApp's colour number (0–19). */
   color: number;
   deleted: boolean;
+  /** The lead status this label sets when it is put on a lead's chat (2026-12-07) — "": none; `lostReason` with "lost". */
+  status?: string;
+  lostReason?: string;
   updatedAt: Date;
 }
 const labelSchema = new Schema<IWhatsAppLabel>(
@@ -24,6 +27,8 @@ const labelSchema = new Schema<IWhatsAppLabel>(
     name: { type: String, default: "" },
     color: { type: Number, default: 0 },
     deleted: { type: Boolean, default: false },
+    status: { type: String, default: "" },
+    lostReason: { type: String, default: "" },
   },
   { timestamps: { createdAt: false, updatedAt: true }, versionKey: false, collection: "whatsapp_labels" },
 );

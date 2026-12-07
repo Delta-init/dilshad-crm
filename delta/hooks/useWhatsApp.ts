@@ -37,7 +37,11 @@ export interface WAMessage {
 }
 export interface WALead { id: string; name: string; status: string; owner: string }
 /** A WhatsApp Business label of a linked account (2026-12-07); `color` is WhatsApp's colour number. */
-export interface WALabel { id: string; name: string; color: number }
+export interface WALabel {
+  id: string; name: string; color: number;
+  /** The lead status it sets when put on a lead's chat ("" none; absent from an older server), and why for "lost". */
+  status?: string; lostReason?: string;
+}
 export interface WAChat {
   chat: string; phone: string; name: string; whatsappName: string; lead: WALead | null;
   last: { body: string; at: string; direction: "in" | "out"; media: string | null }; unread: number; count: number;
@@ -264,6 +268,10 @@ export function useWhatsAppLabels() {
   return {
     set: useMutation({
       mutationFn: async (v: { chat: string; labelId: string; on: boolean }) => data<{ chat: string }>(await api.post("/whatsapp/labels/set", { ...v, ...as() })),
+      onSettled: () => { void refresh(); },
+    }),
+    map: useMutation({
+      mutationFn: async (v: { labelId: string; status: string; lostReason?: string }) => data<{ labelId: string }>(await api.post("/whatsapp/labels/map", { ...v, ...as() })),
       onSettled: () => { void refresh(); },
     }),
     sync: useMutation({
