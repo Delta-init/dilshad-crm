@@ -1328,3 +1328,4 @@ A new close starts "Bonus given?" at yes with the course's bonus, marked "From t
   takes any rule with `keywords`. `TeamWhatsAppTab` shows it with a "Status rules" chip.
 - 2026-12-07 `components/whatsapp/ChatLabels.tsx` — `LabelChips`, `LabelPicker`, `labelColor`. `whatsapp/page.tsx`: chips on
   each chat row, the picker in the chat header, labels as choices of `ChatFilterBar` (filter value `label:<id>`).
+- 2026-12-07 `ChatLabels.tsx` — `LabelPicker` rows carry a status picker (`LABEL_STATUS_OPTIONS`) once the server answers labels with `status`.

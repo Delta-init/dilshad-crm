@@ -27,7 +27,7 @@ import {
   connect, contactNames, disconnect, fetchOlder, fetchOlderForAll, forwardMessage, LABEL, rememberLead, intlNumbers, leadsByKey, mediaPath, realMime, sendFile, sendReaction, sendText, status, toIntl, whatsappEnabled, WhatsAppError,
 } from "../services/whatsapp/service.js";
 import { newBatch, pendingIn, queueFile, queueText, removeQueued, retryQueued } from "../services/whatsapp/outbox.js";
-import { chatLabelsOf, labelsOf, setChatLabel, syncLabels } from "../services/whatsapp/labels.js";
+import { chatLabelsOf, labelsOf, setChatLabel, setLabelStatus, syncLabels } from "../services/whatsapp/labels.js";
 import { emitToUser } from "../socket.js";
 import type { AuthenticatedRequest } from "../types/index.js";
 import { sendError, sendSuccess } from "../utils/response.js";
@@ -711,6 +711,18 @@ router.post("/labels/set", checkPermission("whatsapp", "create"), async (req: Au
     if (!(await mayUseChat(req, res, phone, chat))) return;
     await setChatLabel(phone, chat, labelId, req.body.on);
     sendSuccess(res, req.body.on ? "Label added" : "Label removed", { chat });
+  } catch (err) { fail(res, next, err); }
+});
+
+/** POST /whatsapp/labels/map { labelId, status, lostReason? } — the lead status a label sets when put on a chat ("" none). */
+router.post("/labels/map", checkPermission("whatsapp", "create"), async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const labelId = str(req.body?.labelId, 40);
+    if (!labelId || typeof req.body?.status !== "string") { sendError(res, "labelId and status are required", 400); return; }
+    const phone = await sendPhone(req, res);
+    if (!phone) return;
+    await setLabelStatus(phone, labelId, str(req.body.status, 40), str(req.body?.lostReason, 40));
+    sendSuccess(res, "Saved", { labelId });
   } catch (err) { fail(res, next, err); }
 });
 

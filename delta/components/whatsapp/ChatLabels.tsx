@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Check, Loader2, RefreshCw, Tag } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import { errMsg, useWhatsAppLabels, type WALabel } from "@/hooks/useWhatsApp";
@@ -20,6 +21,20 @@ const LABEL_COLORS = [
   "#00d0e2", "#ffc5c7", "#93ceac", "#f74848", "#00a0f2", "#83e422", "#ffaf04", "#b5ebff", "#9ba6ff", "#9368cf",
 ];
 export const labelColor = (n: number) => LABEL_COLORS[((Math.round(n) % 20) + 20) % 20]!;
+
+/**
+ * What a label can do to the lead when it is put on their chat (2026-12-07): nothing, or one of these statuses —
+ * "lost:<reason>" for Lost. One way: a status changed in the CRM touches no label.
+ */
+const LABEL_STATUS_OPTIONS = [
+  { value: "none", label: "No status" },
+  { value: "lost:not_interested", label: "Lost · Not Interested" }, { value: "lost:price_too_high", label: "Lost · Price Too High" },
+  { value: "lost:competitor", label: "Lost · Chose Competitor" }, { value: "lost:budget_issue", label: "Lost · Budget Issue" },
+  { value: "lost:wrong_timing", label: "Lost · Wrong Timing" }, { value: "lost:unresponsive", label: "Lost · Unresponsive" }, { value: "lost:other", label: "Lost · Other" },
+  { value: "wrong_number", label: "Wrong Number" }, { value: "callback", label: "Call Back" }, { value: "pending_response", label: "Pending Response" },
+  { value: "not_connected", label: "Not Connected" }, { value: "cnc", label: "CNC" }, { value: "mia", label: "MIA" },
+];
+const statusValue = (l: WALabel) => (!l.status ? "none" : l.status === "lost" ? `lost:${l.lostReason || "other"}` : l.status);
 
 /** The labels a chat carries, as small chips. */
 export function LabelChips({ ids, labels, className }: { ids?: string[]; labels: WALabel[]; className?: string }) {
@@ -42,7 +57,9 @@ export function LabelChips({ ids, labels, className }: { ids?: string[]; labels:
  */
 export function LabelPicker({ chat, ids, labels, canEdit }: { chat: string; ids?: string[]; labels: WALabel[]; canEdit: boolean }) {
   const [open, setOpen] = useState(false);
-  const { set, sync } = useWhatsAppLabels();
+  const { set, sync, map } = useWhatsAppLabels();
+  // Tying a label to a status needs a server that knows it (the labels then carry `status`).
+  const canMap = canEdit && labels.some((l) => typeof l.status === "string");
   if (!canEdit && !labels.length) return null;
   const on = new Set(ids ?? []);
   return (
@@ -52,19 +69,34 @@ export function LabelPicker({ chat, ids, labels, canEdit }: { chat: string; ids?
           <Tag className="h-3.5 w-3.5" />Labels{on.size ? ` (${on.size})` : ""}
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-64 space-y-2 p-2 text-sm">
+      <PopoverContent align="end" className={cn("space-y-2 p-2 text-sm", canMap ? "w-[26rem] max-w-[calc(100vw-2rem)]" : "w-64")}>
         {labels.length === 0 && <p className="px-1 py-2 text-xs text-muted-foreground">No labels here yet. They come from WhatsApp Business — load the ones already on the phone.</p>}
         <div className="max-h-64 space-y-0.5 overflow-y-auto">
           {labels.map((l) => {
             const busy = set.isPending && set.variables?.labelId === l.id;
             return (
-              <button key={l.id} type="button" disabled={!canEdit || set.isPending}
+              <div key={l.id} className="flex items-center gap-1">
+              <button type="button" disabled={!canEdit || set.isPending}
                 onClick={() => set.mutate({ chat, labelId: l.id, on: !on.has(l.id) }, { onError: (e) => toast.error(errMsg(e, "Couldn't change the label")) })}
-                className={cn("flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-muted", !canEdit && "cursor-default hover:bg-transparent")}>
+                className={cn("flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-muted", !canEdit && "cursor-default hover:bg-transparent")}>
                 <span className="h-3 w-3 shrink-0 rounded-full" style={{ backgroundColor: labelColor(l.color) }} />
                 <span className="min-w-0 flex-1 truncate">{l.name}</span>
                 {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" /> : on.has(l.id) && <Check className="h-3.5 w-3.5 text-primary" />}
               </button>
+              {canMap && (
+                <Select value={statusValue(l)} disabled={map.isPending}
+                  onValueChange={(v) => {
+                    const [status, lostReason] = v === "none" ? ["", ""] : v.split(":");
+                    map.mutate({ labelId: l.id, status: status ?? "", lostReason: lostReason ?? "" }, {
+                      onSuccess: () => toast.success(status ? `"${l.name}" now sets the lead to ${LABEL_STATUS_OPTIONS.find((o) => o.value === v)?.label}` : `"${l.name}" no longer changes the status`),
+                      onError: (e) => toast.error(errMsg(e, "Couldn't save it")),
+                    });
+                  }}>
+                  <SelectTrigger className={cn("h-7 w-40 shrink-0 text-xs", l.status ? "border-primary/50 text-primary" : "text-muted-foreground")} aria-label={`Status that ${l.name} sets`}><SelectValue /></SelectTrigger>
+                  <SelectContent align="end">{LABEL_STATUS_OPTIONS.map((o) => <SelectItem key={o.value} value={o.value} className="text-xs">{o.label}</SelectItem>)}</SelectContent>
+                </Select>
+              )}
+              </div>
             );
           })}
         </div>
@@ -77,7 +109,9 @@ export function LabelPicker({ chat, ids, labels, canEdit }: { chat: string; ids?
               })}>
               {sync.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}Load labels from the phone
             </Button>
-            <p className="px-2 pt-1 text-[11px] text-muted-foreground">A change here changes the label on the phone too.</p>
+            <p className="px-2 pt-1 text-[11px] text-muted-foreground">
+              A change here changes the label on the phone too.{canMap ? " A label with a status moves the lead to it when the label is put on their chat — here or on the phone." : ""}
+            </p>
           </div>
         )}
       </PopoverContent>

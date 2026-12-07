@@ -1045,3 +1045,11 @@ The sending routes (`/send`, `/send-file`, `/send-saved`, `/forward`, `/new-chat
 Super Admin may name one that isn't their own (anyone else: 403); the message is kept with the Super Admin as its sender
 (`sentBy`). `/react` goes from the WhatsApp the message is on. `canSend` in `/chats` and `/messages` is true for a Super
 Admin on any linked WhatsApp. A chat a Super Admin starts there is held by the WhatsApp's owner.
+
+## WhatsApp labels → lead status (2026-12-07)
+A label can be tied to a lead status (`whatsapp_labels.status` / `lostReason`, `POST /whatsapp/labels/map { labelId,
+status, lostReason? }`; "" unties): lost + reason, wrong_number, callback, pending_response, not_connected, cnc, mia.
+When that label is **newly** put on a chat — on the phone or from the CRM — `labelStatusToLead` moves the chat's lead
+there with the same guards as the status rules (still being worked, not a student; `movableLead` / `moveLeadAuto` in
+followups.ts, shared with `applyStatusRule`). One way only: a status changed in the CRM touches no label; taking a label
+off does nothing; a label told again, or found while the phone's old labels are being loaded (`syncLabels`), moves nobody.
