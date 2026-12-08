@@ -59,12 +59,14 @@ export const getClickToCall = async (req: AuthenticatedRequest, res: Response, n
 
 interface Device { device_id?: string | number; user_agent?: string; dn?: string }
 
-/** Which signed-in app 3CX should ring: the web client first, then the desktop app — never the phone app alone (as
- *  the Sales CRM and CS Portal: a call placed on it is not one the CRM can follow). */
+/** Which signed-in app 3CX should ring: the web client first, then the desktop app, then — since 2026-12-08 — the
+ *  phone app (a person on their phone had no way to place a 3CX call: it was refused and only the web client's page
+ *  opened). None signed in: null, and the extension as a whole is rung (3CX wakes the phone app by push). */
 export function pickDevice(devices: Device[]): Device | null {
   const ua = (d: Device) => String(d?.user_agent ?? "");
   return devices.find((d) => /web|browser|webrtc/i.test(ua(d)))
     ?? devices.find((d) => ua(d) && !/mobile|android|iphone|ios/i.test(ua(d)))
+    ?? devices.find((d) => d?.device_id !== undefined && d?.device_id !== "")
     ?? null;
 }
 
@@ -129,18 +131,21 @@ export const startThreecxCall = async (req: AuthenticatedRequest, res: Response,
     }
     const dn = (await state.json().catch(() => null)) as { devices?: Device[] } | null;
     const device = pickDevice(Array.isArray(dn?.devices) ? dn!.devices : []);
-    if (!device) {
-      refuse(res, 409, "no_device",
-        `Your 3CX web client or desktop app is not open on extension ${extension} (the phone app alone can't take it) — open your 3CX app or web client, let it use the microphone, then call again`,
-        { webClientUrl });
-      return;
-    }
-
-    // That device by itself; the extension as a whole if 3CX will not take the device (it still rings the app).
-    let r = await threecxPost(`/callcontrol/${ext}/devices/${encodeURIComponent(String(device.device_id ?? ""))}/makecall`, { destination: dial, timeout: 30 });
-    if (!r.ok && r.status !== 403) {
+    // That device by itself; the extension as a whole if 3CX will not take the device, or none is signed in right now
+    // (the phone app asleep — 3CX wakes it by push).
+    let r = device
+      ? await threecxPost(`/callcontrol/${ext}/devices/${encodeURIComponent(String(device.device_id ?? ""))}/makecall`, { destination: dial, timeout: 30 })
+      : await threecxPost(`/callcontrol/${ext}/makecall`, { destination: dial, timeout: 30 });
+    if (device && !r.ok && r.status !== 403) {
       await r.body?.cancel();
       r = await threecxPost(`/callcontrol/${ext}/makecall`, { destination: dial, timeout: 30 });
+    }
+    if (!device && !r.ok && r.status !== 403) {
+      await r.body?.cancel();
+      refuse(res, 409, "no_device",
+        `No 3CX app is open on extension ${extension} — open your 3CX app (phone, desktop or web client), sign in, then call again`,
+        { webClientUrl });
+      return;
     }
     const out = (await r.json().catch(() => null)) as { finalstatus?: string; reason?: string; reasontext?: string; result?: { id?: number; callid?: number } } | null;
     if (!r.ok || /fail/i.test(String(out?.finalstatus ?? ""))) {
@@ -149,7 +154,7 @@ export const startThreecxCall = async (req: AuthenticatedRequest, res: Response,
         : r.status === 424 ? "your 3CX app did not answer 3CX" : said || `HTTP ${r.status}`}`, 502);
       return;
     }
-    const app = String(device.user_agent ?? "") || "3CX app";
+    const app = String(device?.user_agent ?? "") || "3CX app";
     sendSuccess(res, `Calling ${lead.name || dial} through 3CX`, {
       extension, dial, device: app, leadId: String(lead._id), leadName: lead.name ?? "",
       callId: out?.result?.callid ?? null, participantId: out?.result?.id ?? null,

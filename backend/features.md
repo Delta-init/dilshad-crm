@@ -1085,3 +1085,9 @@ but not in the WhatsApp app. One address taken is enough; kept once here. Labels
 - **Hidden labels**: WhatsApp tells its own chat lists (Favourites, Groups, Unread…) as labels; they are hidden by name
   unless `whatsapp_labels.hidden` says otherwise (`POST /whatsapp/labels/hide { labelId, hidden }`). `/whatsapp/chats`
   answers `labels` (shown) and `hiddenLabels`.
+
+## 3CX call from a phone (2026-12-08)
+The Call button's "3CX call" rang only a 3CX web client or desktop app; with just the 3CX phone app it was refused and
+only the web client's page opened, so nothing dialled on a mobile. `pickDevice` now falls back to the phone app, and
+with no app signed in at that moment the extension itself is rung (3CX wakes the phone app by push); only when 3CX
+can't ring that either is it refused ("No 3CX app is open on extension X"). Web client, then desktop app, still first.
