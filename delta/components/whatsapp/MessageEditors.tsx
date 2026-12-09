@@ -11,7 +11,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
-import { errMsg, useUploadFollowupFile, type WAFirstReplyItem, type WAFollowupStep, type WAKeywordRule, type WAStatusRule, type WASavedGroup, type WASavedItem } from "@/hooks/useWhatsApp";
+import { errMsg, useUploadFollowupFile, WA_AUDIENCES, type WAAudience, type WAFirstReplyItem, type WAFollowupStep, type WAKeywordRule, type WAStatusRule, type WASavedGroup, type WASavedItem } from "@/hooks/useWhatsApp";
 
 /*
  * The WhatsApp message editors (2026-10-27 → 2026-11-08): the follow-up steps (each so long after the one before, its
@@ -19,6 +19,20 @@ import { errMsg, useUploadFollowupFile, type WAFirstReplyItem, type WAFollowupSt
  * each file played back here — and the team's saved messages in groups (2026-11-08). Used on a team's WhatsApp tab
  * (components/teams/TeamWhatsAppTab.tsx).
  */
+
+/**
+ * Who a message is for (2026-12-09): everyone, Indian numbers, UAE numbers or every other country — a chat gets only
+ * the ones for its number. Coloured when it is not everyone, so a country's own message stands out.
+ */
+export function AudienceSelect({ value, onChange }: { value: WAAudience | undefined; onChange: (v: WAAudience) => void }) {
+  const v = value ?? "all";
+  return (
+    <Select value={v} onValueChange={(x) => onChange(x as WAAudience)}>
+      <SelectTrigger aria-label="Who gets it" className={cn("h-8 w-[9.5rem] shrink-0 text-xs", v !== "all" && "border-primary/40 bg-primary/10 text-primary")}><SelectValue /></SelectTrigger>
+      <SelectContent>{WA_AUDIENCES.map((a) => <SelectItem key={a.value} value={a.value}>{a.label}</SelectItem>)}</SelectContent>
+    </Select>
+  );
+}
 
 type Unit = "hours" | "days";
 const unitOf = (m: number): Unit => (m % 1440 === 0 ? "days" : "hours");
@@ -71,7 +85,7 @@ export function FilePreview({ url, mime, name }: { url: string; mime: string; na
 }
 
 /** The follow-up steps, edited. */
-export function StepsEditor({ steps, setSteps }: { steps: WAFollowupStep[]; setSteps: (f: (s: WAFollowupStep[]) => WAFollowupStep[]) => void }) {
+export function StepsEditor({ steps, setSteps, audiences = false }: { steps: WAFollowupStep[]; setSteps: (f: (s: WAFollowupStep[]) => WAFollowupStep[]) => void; audiences?: boolean }) {
   const setStep = (i: number, patch: Partial<WAFollowupStep>) => setSteps((s) => s.map((x, k) => (k === i ? { ...x, ...patch } : x)));
   return (
     <div className="space-y-3">
@@ -88,6 +102,7 @@ export function StepsEditor({ steps, setSteps }: { steps: WAFollowupStep[]; setS
               <SelectContent><SelectItem value="hours">hours</SelectItem><SelectItem value="days">days</SelectItem></SelectContent>
             </Select>
             <span className="text-muted-foreground">after {i === 0 ? "the last message" : `step ${i}`}</span>
+            {audiences && <AudienceSelect value={s.to} onChange={(to) => setStep(i, { to })} />}
             {steps.length > 1 && (
               <Button type="button" size="icon" variant="ghost" className="ml-auto h-7 w-7" aria-label={`Remove step ${i + 1}`}
                 onClick={() => setSteps((x) => x.filter((_, k) => k !== i))}><Trash2 className="h-3.5 w-3.5" /></Button>
@@ -108,9 +123,9 @@ export function StepsEditor({ steps, setSteps }: { steps: WAFollowupStep[]; setS
 }
 
 /** The first reply — its switch and its parts, edited. */
-export function FirstReplyEditor({ id, on, setOn, items, setItems, help }: {
+export function FirstReplyEditor({ id, on, setOn, items, setItems, help, audiences = false }: {
   id: string; on: boolean; setOn: (v: boolean) => void; items: WAFirstReplyItem[];
-  setItems: (f: (s: WAFirstReplyItem[]) => WAFirstReplyItem[]) => void; help: string;
+  setItems: (f: (s: WAFirstReplyItem[]) => WAFirstReplyItem[]) => void; help: string; audiences?: boolean;
 }) {
   const setItem = (i: number, patch: Partial<WAFirstReplyItem>) => setItems((s) => s.map((x, k) => (k === i ? { ...x, ...patch } : x)));
   const moveItem = (i: number, by: number) => setItems((s) => { const n = [...s]; const [x] = n.splice(i, 1); n.splice(i + by, 0, x!); return n; });
@@ -129,6 +144,7 @@ export function FirstReplyEditor({ id, on, setOn, items, setItems, help }: {
         <div key={i} className="space-y-2 rounded-lg border p-3">
           <div className="flex items-center gap-2 text-sm">
             <span className="font-medium">Part {i + 1}</span>
+            {audiences && <AudienceSelect value={it.to} onChange={(to) => setItem(i, { to })} />}
             {/^audio\/(ogg|webm)/.test(it.file?.mime ?? "") && (
               <label className="ml-2 flex items-center gap-1.5 text-xs text-muted-foreground">
                 <Checkbox checked={it.voice} onCheckedChange={(c) => setItem(i, { voice: c === true })} /><Mic className="h-3.5 w-3.5" />as a voice note
@@ -170,7 +186,7 @@ function Bubble({ text }: { text: string }) {
  * words and/or a file (a WhatsApp voice recording can go as a voice note). Anyone in the team sends one, or a whole
  * group in order, from a chat's bookmark button.
  */
-export function SavedGroupsEditor({ groups, setGroups }: { groups: WASavedGroup[]; setGroups: (f: (g: WASavedGroup[]) => WASavedGroup[]) => void }) {
+export function SavedGroupsEditor({ groups, setGroups, audiences = false }: { groups: WASavedGroup[]; setGroups: (f: (g: WASavedGroup[]) => WASavedGroup[]) => void; audiences?: boolean }) {
   const [open, setOpen] = useState<number | null>(groups.length ? 0 : null);
   const setGroup = (gi: number, patch: Partial<WASavedGroup>) => setGroups((g) => g.map((x, k) => (k === gi ? { ...x, ...patch } : x)));
   const setItem = (gi: number, ii: number, patch: Partial<WASavedItem>) =>
@@ -205,6 +221,7 @@ export function SavedGroupsEditor({ groups, setGroups }: { groups: WASavedGroup[
                   <div className="space-y-2">
                     <div className="flex items-center gap-2">
                       <Input value={it.title} maxLength={80} placeholder="Title (what you pick it by) — e.g. Price" onChange={(e) => setItem(gi, ii, { title: e.target.value })} className="h-8" />
+                      {audiences && <AudienceSelect value={it.to} onChange={(to) => setItem(gi, ii, { to })} />}
                       <Button type="button" size="icon" variant="ghost" className="h-7 w-7 shrink-0" disabled={ii === 0} aria-label="Move up" onClick={() => setGroup(gi, { items: move(g.items, ii, -1) })}><ArrowUp className="h-3.5 w-3.5" /></Button>
                       <Button type="button" size="icon" variant="ghost" className="h-7 w-7 shrink-0" disabled={ii === g.items.length - 1} aria-label="Move down" onClick={() => setGroup(gi, { items: move(g.items, ii, 1) })}><ArrowDown className="h-3.5 w-3.5" /></Button>
                       <Button type="button" size="icon" variant="ghost" className="h-7 w-7 shrink-0" aria-label="Remove the message" onClick={() => setGroup(gi, { items: g.items.filter((_, j) => j !== ii) })}><Trash2 className="h-3.5 w-3.5" /></Button>

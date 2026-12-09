@@ -1008,3 +1008,9 @@ A setup button beside the chat filter opens every label of the WhatsApp: chats p
 show/hide in the CRM, and "Recheck labels" (reads them all from the phone again and says what it found or what
 WhatsApp refused). WhatsApp's own lists (Favourites, Groups) are hidden. A label WhatsApp refuses now shows an error
 instead of looking added.
+
+## WhatsApp: a message per country (2026-12-09)
+On a team's WhatsApp tab every follow-up step, first-reply part and saved message has a "Who gets it" choice:
+Everyone, India (+91), UAE (+971) or Other countries — so the same answer (fees) is saved once per country. A chat's
+bookmark button lists only the messages for that chat's number, with a small country tag. The choice shows only when
+the server keeps it.

@@ -11,6 +11,7 @@ import { teamsOf } from "../../models/leadTeamOnAssign.js";
 import { getAppSettings, isWithinWorkingHours } from "../settingsService.js";
 import { isStudentKey, studentKeys } from "./chatExtras.js";
 import { phoneKeys } from "./leads.js";
+import { anyAudience, audienceOf, countryOfChat, fits, type Audience, type Country } from "./audience.js";
 import { connectedOwnerIds, contactNames, isAudioOnlyMp4, isConnected, leadsByKey, mediaPath, sendFile, sendText, whatsappEnabled, WhatsAppError, type Owner } from "./service.js";
 
 /* ────────────────────────────────────────────────────────────────────────────
@@ -76,8 +77,10 @@ export type TeamWa = {
   updatedByName: string; updatedAt: Date | null;
   /** False: never set — everything off, the steps shown are the suggested ones. */
   saved: boolean;
+  /** This server keeps who each message is for (2026-12-09) — the screen shows the choice only then. */
+  audiences: true;
 };
-export type SavedItem = { id: string; title: string; text: string; file: { file: string; name: string; mime: string; size: number } | null; voice: boolean };
+export type SavedItem = { id: string; title: string; text: string; file: { file: string; name: string; mime: string; size: number } | null; voice: boolean; to: Audience };
 export type SavedGroup = { id: string; name: string; items: SavedItem[] };
 export type KeywordRule = { id: string; keywords: string[]; reply: string; onceDays: number };
 export type StatusRule = { id: string; keywords: string[]; status: string; lostReason: string };
@@ -85,7 +88,7 @@ const NOTHING = (team: string): TeamWa => ({
   team, enabled: false, startedAt: null, dailyLimit: DEFAULT_DAILY_LIMIT, steps: DEFAULT_STEPS,
   firstReply: { enabled: false, startedAt: null, items: [], skipWords: [] }, savedGroups: [], keywordReplies: { enabled: false, startedAt: null, rules: [] },
   statusRules: { enabled: false, startedAt: null, rules: [] },
-  updatedByName: "", updatedAt: null, saved: false,
+  updatedByName: "", updatedAt: null, saved: false, audiences: true,
 });
 
 /**
@@ -113,16 +116,16 @@ export async function allTeamWa(fresh = false): Promise<Map<string, TeamWa>> {
     enabled: d.enabled ?? false,
     startedAt: d.startedAt ?? null,
     dailyLimit: d.dailyLimit ?? DEFAULT_DAILY_LIMIT,
-    steps: d.steps?.length ? d.steps.map((x) => ({ waitMinutes: x.waitMinutes, text: x.text, file: realFile(x.file ?? null) })) : DEFAULT_STEPS,
+    steps: d.steps?.length ? d.steps.map((x) => ({ waitMinutes: x.waitMinutes, text: x.text, file: realFile(x.file ?? null), to: audienceOf(x.to) })) : DEFAULT_STEPS,
     firstReply: {
       enabled: d.firstReply?.enabled ?? false,
       startedAt: d.firstReply?.startedAt ?? null,
-      items: (d.firstReply?.items ?? []).map((i) => ({ text: i.text ?? "", file: realFile(i.file ?? null), voice: i.voice === true })),
+      items: (d.firstReply?.items ?? []).map((i) => ({ text: i.text ?? "", file: realFile(i.file ?? null), voice: i.voice === true, to: audienceOf(i.to) })),
       skipWords: d.firstReply?.skipWords ?? [],
     },
     savedGroups: (d.savedGroups ?? []).map((g) => ({
       id: String(g._id), name: g.name,
-      items: (g.items ?? []).map((i) => ({ id: String(i._id), title: i.title ?? "", text: i.text ?? "", file: realFile(i.file ?? null), voice: i.voice === true })),
+      items: (g.items ?? []).map((i) => ({ id: String(i._id), title: i.title ?? "", text: i.text ?? "", file: realFile(i.file ?? null), voice: i.voice === true, to: audienceOf(i.to) })),
     })),
     keywordReplies: {
       enabled: d.keywordReplies?.enabled ?? false,
@@ -137,6 +140,7 @@ export async function allTeamWa(fresh = false): Promise<Map<string, TeamWa>> {
     updatedByName: d.updatedByName ?? "",
     updatedAt: d.updatedAt ?? null,
     saved: true,
+    audiences: true,
   } satisfies TeamWa]));
   cache = { at: Date.now(), value };
   return value;
@@ -171,7 +175,7 @@ function parseSteps(input: unknown): IFollowupStep[] {
     const file = f && typeof f.file === "string" && /^followups\/[\w-]+\.\w{1,10}$/.test(f.file)
       ? { file: f.file, name: String(f.name ?? "").slice(0, 200), mime: String(f.mime ?? "").slice(0, 100), size: Number(f.size) || 0 }
       : null;
-    return { waitMinutes: wait, text, file };
+    return { waitMinutes: wait, text, file, to: audienceOf(r.to) };
   });
 }
 
@@ -188,7 +192,7 @@ function parseFirstReply(fr: Record<string, unknown>, before: FirstReply): First
     const text = String(r.text ?? "").trim().slice(0, 1000);
     if (!text && !file) throw new FollowupError(`First reply part ${i + 1}: words or a file`);
     // A voice note only from Opus (Ogg / WebM); any other audio — an M4A, an MP3 — goes as ordinary audio.
-    return { text, file, voice: !!file && /^audio\/(ogg|webm)/.test(file.mime) && r.voice !== false };
+    return { text, file, voice: !!file && /^audio\/(ogg|webm)/.test(file.mime) && r.voice !== false, to: audienceOf(r.to) };
   });
   const on = fr.enabled === true;
   if (on && !items.length) throw new FollowupError("Add what the first reply sends, or switch it off");
@@ -248,7 +252,7 @@ function parseSavedGroups(input: unknown): ISavedGroup[] {
         const text = String(it.text ?? "").trim().slice(0, 1000);
         if (!text && !file) throw new FollowupError(`${name}, message ${i + 1}: words or a file`);
         const title = (String(it.title ?? "").trim() || text.split("\n")[0]!.slice(0, 40) || file?.name || `Message ${i + 1}`).slice(0, 80);
-        return { _id: idOr(it.id), title, text, file, voice: !!file && /^audio\/(ogg|webm)/.test(file.mime) && it.voice !== false };
+        return { _id: idOr(it.id), title, text, file, voice: !!file && /^audio\/(ogg|webm)/.test(file.mime) && it.voice !== false, to: audienceOf(it.to) };
       }),
     };
   });
@@ -344,6 +348,14 @@ export async function saveTeamWa(teamId: string, input: Record<string, unknown>,
   const keywordReplies = parseKeywordReplies(input.keywordReplies && typeof input.keywordReplies === "object" ? input.keywordReplies : before.keywordReplies, savedGroups, before.keywordReplies);
   // Status rules: as sent, or as they were when the screen sends none (an older screen).
   const statusRules = parseStatusRules(input.statusRules && typeof input.statusRules === "object" ? input.statusRules : before.statusRules, before.statusRules);
+  // A screen from before each message said who it is for (2026-12-09) sends none: what was set is kept — a step and a
+  // first-reply part by its place, a saved message by its id.
+  if (input.audiences !== true) {
+    steps.forEach((s, i) => { s.to = audienceOf(before.steps[i]?.to); });
+    firstReply.items.forEach((it, i) => { it.to = audienceOf(before.firstReply.items[i]?.to); });
+    const was = new Map(before.savedGroups.flatMap((g) => g.items.map((i) => [i.id, i.to] as const)));
+    for (const g of savedGroups) for (const it of g.items) it.to = audienceOf(was.get(String(it._id)));
+  }
   await WhatsAppTeamSettings.updateOne({ team: new Types.ObjectId(teamId) }, {
     $set: {
       team: new Types.ObjectId(teamId), enabled, steps, dailyLimit: limit, firstReply, savedGroups, keywordReplies, statusRules, updatedByName: byName,
@@ -399,6 +411,9 @@ async function nextWorkingMoment(at: Date): Promise<Date> {
 }
 
 const firstName = (v: unknown) => String(v ?? "").trim().split(/\s+/)[0] ?? "";
+/** A team's steps that go to a number in this country, in their order. */
+export const stepsFor = (steps: IFollowupStep[], country: Country | null) => steps.filter((s) => fits(s.to, country));
+
 /** {name} — the lead's first name (or "there"); {salesperson} — the sender's. */
 export const fillText = (text: string, leadName: unknown, ownerName: unknown) =>
   text.replace(/\{name\}/g, firstName(leadName) || "there").replace(/\{salesperson\}/g, firstName(ownerName) || "the Delta team");
@@ -436,8 +451,11 @@ export async function leadFollowup(leadId: string): Promise<LeadFollowup> {
     if (msgs[0] && (!best[0] || msgs[0].at > best[0].at)) best = msgs;
   }
   const base = { on, ownerName: String(owner?.name ?? ""), linked: isConnected(String(lead.assignedTo)) };
-  // That team's steps.
-  const chain = chainOf(best, settings!, { at: lead.waFollowupStoppedAt ?? null, byName: lead.waFollowupStoppedByName ?? "" });
+  // That team's steps — the ones for this number's country (2026-12-09).
+  const mine = anyAudience(settings!.steps)
+    ? { ...settings!, steps: stepsFor(settings!.steps, await countryOfChat(lead.assignedTo, best[0]?.chat ?? "", phoneKeys(lead.phone)[0] ?? "", lead.phone)) }
+    : settings!;
+  const chain = chainOf(best, mine, { at: lead.waFollowupStoppedAt ?? null, byName: lead.waFollowupStoppedByName ?? "" });
   if (!chain) return { ...base, state: "no_chat" };
   if (chain.state === "waiting") return { ...base, state: "waiting", step: chain.step, of: chain.of, nextAt: (await nextWorkingMoment(chain.dueAt)).toISOString() };
   if (chain.state === "done") return { ...base, state: "done", sent: chain.sent };
@@ -490,8 +508,8 @@ export async function runFollowups(now = new Date()): Promise<RunResult> {
     const byKey = await leadsByKey();
     const leadIds = [...new Set(live.map((c) => byKey.get(c._id.key)).filter(Boolean).map(String))];
     const leads = new Map((await Lead.find({ _id: { $in: leadIds.map((i) => new Types.ObjectId(i)) } })
-      .select("name status team assignedTo waFollowupStoppedAt waFollowupStoppedByName")
-      .lean<{ _id: Types.ObjectId; name?: string; status?: string; team?: Types.ObjectId | null; assignedTo?: Types.ObjectId | null; waFollowupStoppedAt?: Date | null; waFollowupStoppedByName?: string }[]>())
+      .select("name phone status team assignedTo waFollowupStoppedAt waFollowupStoppedByName")
+      .lean<{ _id: Types.ObjectId; name?: string; phone?: string; status?: string; team?: Types.ObjectId | null; assignedTo?: Types.ObjectId | null; waFollowupStoppedAt?: Date | null; waFollowupStoppedByName?: string }[]>())
       .map((l) => [String(l._id), l]));
 
     type Due = { owner: string; key: string; lead: NonNullable<ReturnType<typeof leads.get>>; chain: Extract<ChainState, { state: "waiting" }>; steps: IFollowupStep[]; limit: number };
@@ -511,8 +529,10 @@ export async function runFollowups(now = new Date()): Promise<RunResult> {
       const home = await homeTeam(owner);
       const settings = home ? teams.get(home) : undefined;
       if (!settings) continue;
-      const steps = settings.steps;
-      const chain = chainOf(await recent(owner, c._id.key), settings, { at: lead.waFollowupStoppedAt ?? null, byName: lead.waFollowupStoppedByName ?? "" });
+      const msgs = await recent(owner, c._id.key);
+      // Only the steps for this number's country (2026-12-09) — the chain is counted over those.
+      const steps = anyAudience(settings.steps) ? stepsFor(settings.steps, await countryOfChat(owner, msgs[0]?.chat ?? "", c._id.key, lead.phone)) : settings.steps;
+      const chain = chainOf(msgs, { startedAt: settings.startedAt, steps }, { at: lead.waFollowupStoppedAt ?? null, byName: lead.waFollowupStoppedByName ?? "" });
       if (chain?.state !== "waiting" || chain.dueAt > now) continue;
       if ((failedUntil.get(`${owner}|${c._id.key}|${chain.step}`) ?? 0) > now.getTime()) continue;
       due.push({ owner, key: c._id.key, lead, chain, steps, limit: settings.dailyLimit });
@@ -632,6 +652,11 @@ export async function runFirstReplies(now = new Date(), gapMs = () => 3000 + Mat
       const leadNow = (await leadsByKey()).get(d.key);
       if (leadNow && ENDED.has(String((await Lead.findById(leadNow).select("status").lean<{ status?: string } | null>())?.status))) { await close("ended"); return; }
       const owner = String(d.owner);
+      // The parts for this number's country (2026-12-09); none for it: no first reply.
+      const leadPhone = leadNow ? (await Lead.findById(leadNow).select("phone").lean<{ phone?: string } | null>())?.phone : undefined;
+      const country = anyAudience(fr.items) ? await countryOfChat(owner, d.chat, d.key, leadPhone) : null;
+      const items = fr.items.filter((it) => fits(it.to, country));
+      if (!items.length) { await close("no_audience"); return; }
       if (!isConnected(owner)) return;   // unlinked a moment ago: looked at again next time
       // Taken first: another process (or run) doesn't send it twice.
       const claim = await col.updateOne({ _id: d._id as never, status: "waiting" }, { $set: { status: "sending", decidedAt: now } });
@@ -643,9 +668,9 @@ export async function runFirstReplies(now = new Date(), gapMs = () => 3000 + Mat
       const theirName = leadDoc?.name || (await contactNames(owner, [d.key])).get(d.key) || "";
       let parts = 0;
       try {
-        for (const [i, item] of fr.items.entries()) {
+        for (const [i, item] of items.entries()) {
           if (i > 0) await sleep(gapMs());
-          const auto = { kind: "first_reply" as const, step: i + 1, of: fr.items.length };
+          const auto = { kind: "first_reply" as const, step: i + 1, of: items.length };
           const text = fillText(item.text, theirName, ownerDoc?.name);
           if (item.file && existsSync(mediaPath(item.file.file))) {
             const buffer = await readFile(mediaPath(item.file.file));
@@ -827,14 +852,18 @@ export async function runKeywordReplies(now = new Date(), gapMs = () => 3000 + M
       if (await WhatsAppMessage.countDocuments({ owner: d.owner, key: d.key, direction: "out", at: { $gte: d.at }, $or: [{ auto: null }, { auto: { $exists: false } }], ...notInstantPhone(d.at) })) { await close("answered"); continue; }
       if (await isStudentKey(d.key)) { await close("student"); continue; }
       const leadId = (await leadsByKey()).get(d.key);
-      const leadDoc = leadId ? await Lead.findById(leadId).select("name status").lean<{ name?: string; status?: string } | null>() : null;
+      const leadDoc = leadId ? await Lead.findById(leadId).select("name status phone").lean<{ name?: string; status?: string; phone?: string } | null>() : null;
       if (leadDoc && ENDED.has(String(leadDoc.status))) { await close("ended"); continue; }
       const again = await col.findOne({ owner: d.owner, key: d.key, rule: d.rule, status: "sent", at: { $gte: new Date(d.at.getTime() - rule.onceDays * 24 * 60 * MIN) } });
       if (again) { await close("once"); continue; }
       const [kind, id] = rule.reply.split(":");
       const group = team.savedGroups.find((g) => (kind === "group" ? g.id === id : g.items.some((it) => it.id === id)));
-      const items = kind === "group" ? group?.items ?? [] : (group?.items ?? []).filter((it) => it.id === id);
-      if (!items.length) { await close("off"); continue; }
+      const every = kind === "group" ? group?.items ?? [] : (group?.items ?? []).filter((it) => it.id === id);
+      if (!every.length) { await close("off"); continue; }
+      // Only what is for this number's country (2026-12-09); nothing for it: no reply.
+      const country = anyAudience(every) ? await countryOfChat(owner, d.chat, d.key, leadDoc?.phone) : null;
+      const items = every.filter((it) => fits(it.to, country));
+      if (!items.length) { await close("no_audience"); continue; }
       if (!isConnected(owner)) continue;
       const claim = await col.updateOne({ _id: d._id as never, status: "waiting" }, { $set: { status: "sending", decidedAt: now } });
       if (claim.modifiedCount !== 1) continue;
@@ -882,6 +911,8 @@ export type SavedMessage = {
   text: string;                                 // as written, {name}/{salesperson} unfilled
   file: { name: string; mime: string } | null;
   voice: boolean;
+  /** Who it is for (2026-12-09): "all", "in", "ae", "other". */
+  to: Audience;
 };
 
 const afterWait = (minutes: number) =>
@@ -893,7 +924,7 @@ const afterWait = (minutes: number) =>
  * owner, 2026-10-28: "the first message and the follow-up messages … we can select and send"). Whether the automatic
  * ones are switched on makes no difference here.
  */
-export async function listSavedMessages(userId?: string): Promise<SavedMessage[]> {
+export async function listSavedMessages(userId?: string, country: Country | null = null): Promise<SavedMessage[]> {
   // The person's team's (2026-11-03), else the Default.
   const s = userId ? await teamWaOfPerson(userId) : null;
   if (!s) return [];
@@ -902,19 +933,20 @@ export async function listSavedMessages(userId?: string): Promise<SavedMessage[]
     // The team's saved messages, group by group (2026-11-08).
     ...s.savedGroups.flatMap((g) => g.items.map((it, i) => ({
       id: `saved:${it.id}`, kind: "library" as const, step: i + 1, group: { id: g.id, name: g.name },
-      label: it.title, text: it.text, file: it.file ? { name: it.file.name, mime: it.file.mime } : null, voice: it.voice,
+      label: it.title, text: it.text, file: it.file ? { name: it.file.name, mime: it.file.mime } : null, voice: it.voice, to: audienceOf(it.to),
     }))),
     ...first.map((it, i) => ({
       id: `first_reply:${i + 1}`, kind: "first_reply" as const, step: i + 1,
       label: first.length > 1 ? `First reply · part ${i + 1} of ${first.length}` : "First reply",
-      text: it.text ?? "", file: it.file ? { name: it.file.name, mime: it.file.mime } : null, voice: !!it.voice,
+      text: it.text ?? "", file: it.file ? { name: it.file.name, mime: it.file.mime } : null, voice: !!it.voice, to: audienceOf(it.to),
     })),
     ...s.steps.map((st, i) => ({
       id: `followup:${i + 1}`, kind: "followup" as const, step: i + 1,
       label: `Follow-up ${i + 1} of ${s.steps.length} · after ${afterWait(st.waitMinutes)}`,
-      text: st.text, file: st.file ? { name: st.file.name, mime: st.file.mime } : null, voice: false,
+      text: st.text, file: st.file ? { name: st.file.name, mime: st.file.mime } : null, voice: false, to: audienceOf(st.to),
     })),
-  ].filter((m) => m.text.trim() || m.file);
+    // For a chat: only the ones for its number's country (2026-12-09).
+  ].filter((m) => (m.text.trim() || m.file) && fits(m.to, country));
 }
 
 /**
@@ -946,7 +978,10 @@ export async function sendSavedMessage(userId: string, chat: string, id: string,
   // {name}: the lead's, else theirs as saved in the phone or on WhatsApp.
   const key = phoneKeys(chat)[0] ?? "";
   const leadId = key ? (await leadsByKey()).get(key) : undefined;
-  const lead = leadId ? await Lead.findById(leadId).select("name").lean<{ name?: string } | null>() : null;
+  const lead = leadId ? await Lead.findById(leadId).select("name phone").lean<{ name?: string; phone?: string } | null>() : null;
+  // A whole group, or the whole first reply: only the parts for this number's country (2026-12-09). One message picked
+  // by hand goes as picked.
+  const countryNow = () => countryOfChat(userId, chat, key, lead?.phone);
   const theirName = lead?.name || (key ? (await contactNames(userId, [key])).get(key) : "") || "";
 
   /** One part; how many messages it took (a voice note with words is two), 0 when it had nothing left to send. */
@@ -969,8 +1004,11 @@ export async function sendSavedMessage(userId: string, chat: string, id: string,
   // A team's saved message, or a whole group of them in order (2026-11-08).
   if (kind === "saved" || kind === "group") {
     const group = kind === "group" ? s.savedGroups.find((g) => g.id === stepRaw) : s.savedGroups.find((g) => g.items.some((it) => it.id === stepRaw));
-    const items = kind === "group" ? group?.items ?? [] : (group?.items ?? []).filter((it) => it.id === stepRaw);
-    if (!group || !items.length) throw new WhatsAppError("That saved message is not there any more — reopen the list", 404);
+    const every = kind === "group" ? group?.items ?? [] : (group?.items ?? []).filter((it) => it.id === stepRaw);
+    if (!group || !every.length) throw new WhatsAppError("That saved message is not there any more — reopen the list", 404);
+    const country = kind === "group" && anyAudience(every) ? await countryNow() : null;
+    const items = every.filter((it) => fits(it.to, country));
+    if (!items.length) throw new WhatsAppError("Nothing in that group is for this number's country", 409);
     let parts = 0;
     for (const it of items) {
       if (parts > 0) await go.pause(gapMs());
@@ -981,12 +1019,15 @@ export async function sendSavedMessage(userId: string, chat: string, id: string,
   }
 
   if (kind === "first_reply" && stepRaw === "all") {
-    const items = s.firstReply?.items ?? [];
-    if (!items.length) throw new WhatsAppError("There is no first reply saved yet", 404);
+    const every = s.firstReply?.items ?? [];
+    if (!every.length) throw new WhatsAppError("There is no first reply saved yet", 404);
+    const country = anyAudience(every) ? await countryNow() : null;
+    const items = every.filter((it) => fits(it.to, country));
+    if (!items.length) throw new WhatsAppError("No part of the first reply is for this number's country", 409);
     let parts = 0;
-    for (const [i, item] of items.entries()) {
+    for (const item of items) {
       if (parts > 0) await go.pause(gapMs());
-      parts += await one(item, { kind: "first_reply", step: i + 1 });
+      parts += await one(item, { kind: "first_reply", step: every.indexOf(item) + 1 });
     }
     if (!parts) throw new WhatsAppError("The first reply's files are no longer kept here", 410);
     return { parts };

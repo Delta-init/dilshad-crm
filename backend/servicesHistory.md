@@ -939,3 +939,4 @@ on the lead is marked done. `getUserLeadStats` also returns `meeting_done`.
   `applyAcks` keeps `ackAt`; `receive` handles our own REVOKE and reads a chat we answered. `labels.ts` — `chatsLabelledSince`.
 - 2026-12-07 `labels.ts` — `setChatLabel` sends under both addresses of the chat (`addressesOf`: number + LID); 502 only when WhatsApp takes none.
 - 2026-12-08 `labels.ts` — `watchRefusals`, `rereadSettings`, `setLabelHidden`, `LabelReport`; `setChatLabel` reads WhatsApp's answer and retries once; `labelsOf(ownerId, all)`; `syncLabels` returns a report.
+- 2026-12-09 `whatsapp/audience.ts` (new) — `AUDIENCES`, `audienceOf`, `countryOfNumber`, `countryOfChat`, `fits`, `anyAudience`. `followups.ts` — `stepsFor`; `to` on steps / first-reply parts / saved items; `listSavedMessages(userId, country)`; `saveTeamWa` keeps `to` unless `audiences: true` is sent; `TeamWa.audiences`.

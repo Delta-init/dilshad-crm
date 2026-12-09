@@ -9,7 +9,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import {
-  errMsg, useWhatsAppChats, useWhatsAppForward, useWhatsAppSavedMessages, useWhatsAppSendSaved,
+  errMsg, WA_AUDIENCES, useWhatsAppChats, useWhatsAppForward, useWhatsAppSavedMessages, useWhatsAppSendSaved,
   type WAMessage, type WASavedMessage,
 } from "@/hooks/useWhatsApp";
 import { WA_GREEN } from "./waUi";
@@ -134,7 +134,8 @@ function FileIcon({ m }: { m: WASavedMessage }) {
  */
 export function SavedMessagesButton({ chat, disabled = false, onSent }: { chat: string; disabled?: boolean; onSent?: (chat: string) => void }) {
   const [open, setOpen] = useState(false);
-  const { data: list, isLoading } = useWhatsAppSavedMessages(open);
+  // For this chat: only the messages for its number's country (2026-12-09).
+  const { data: list, isLoading } = useWhatsAppSavedMessages(open, chat);
   const send = useWhatsAppSendSaved();
   const [sending, setSending] = useState("");
   const pick = (id: string, label: string) => {
@@ -166,6 +167,7 @@ export function SavedMessagesButton({ chat, disabled = false, onSent }: { chat: 
       <span className="flex items-center gap-1.5 text-[11px] font-semibold text-muted-foreground">
         {sending === m.id && <Loader2 className="h-3 w-3 animate-spin" />}
         {label}
+        {m.to && m.to !== "all" && <span className="rounded bg-primary/10 px-1 text-[10px] font-semibold text-primary">{WA_AUDIENCES.find((a) => a.value === m.to)?.short}</span>}
         <FileIcon m={m} />
       </span>
       {m.text && <span className="mt-0.5 line-clamp-3 block whitespace-pre-wrap text-sm">{m.text}</span>}
