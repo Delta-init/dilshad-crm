@@ -964,15 +964,17 @@ export type SavedVia = {
 };
 
 export async function sendSavedMessage(userId: string, chat: string, id: string, gapMs = () => 3000 + Math.floor(Math.random() * 2000),
-  by?: Owner, via?: SavedVia): Promise<{ parts: number }> {
+  by?: Owner, via?: SavedVia, teamOf?: string): Promise<{ parts: number }> {
   const go: SavedVia = via ?? {
     text: (c, t, o) => sendText(userId, c, t, o),
     file: (c, b, m, n, cap, v, o) => sendFile(userId, c, b, m, n, cap, v, o),
     pause: (ms) => sleep(ms).then(() => undefined),
   };
   const [kind, stepRaw] = id.split(":");
-  // The sender's team's messages (2026-11-03) — the same list they picked from.
-  const s = (await teamWaOfPerson(by?.id ?? userId)) ?? NOTHING("");
+  // The same list they picked from (2026-11-03): `teamOf`'s team — the route says whose, as it does for the list. A
+  // Super Admin writing from someone else's WhatsApp picks from that person's team's, and is in none themselves
+  // (2026-12-09: every pick answered "There is no first reply saved yet" / "not there any more").
+  const s = (await teamWaOfPerson(teamOf ?? by?.id ?? userId)) ?? NOTHING("");
   // {salesperson}: whoever sends it — someone the WhatsApp is shared with, else its owner.
   const owner = by ?? await User.findById(userId).select("name").lean<{ name?: string } | null>();
   // {name}: the lead's, else theirs as saved in the phone or on WhatsApp.
