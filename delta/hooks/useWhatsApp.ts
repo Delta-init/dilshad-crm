@@ -88,13 +88,23 @@ export interface WAFollowup {
   step?: number; of?: number; nextAt?: string; sent?: number; byName?: string; ownerName?: string; linked?: boolean;
 }
 /** `url`: to look at or listen to it (Settings only, a short-lived link). */
-export interface WAFollowupStep { waitMinutes: number; text: string; file: { file: string; name: string; mime: string; size: number; url?: string } | null }
-export interface WAFirstReplyItem { text: string; file: WAFollowupStep["file"]; voice: boolean }
+/** Who a team message is for (2026-12-09): everyone, Indian numbers (+91), UAE numbers (+971), or every other country. */
+export type WAAudience = "all" | "in" | "ae" | "other";
+export const WA_AUDIENCES: { value: WAAudience; label: string; short: string }[] = [
+  { value: "all", label: "Everyone", short: "Everyone" },
+  { value: "in", label: "India (+91)", short: "India" },
+  { value: "ae", label: "UAE (+971)", short: "UAE" },
+  { value: "other", label: "Other countries", short: "Other" },
+];
+export interface WAFollowupStep { waitMinutes: number; text: string; file: { file: string; name: string; mime: string; size: number; url?: string } | null; to?: WAAudience }
+export interface WAFirstReplyItem { text: string; file: WAFollowupStep["file"]; voice: boolean; to?: WAAudience }
 /** A team's WhatsApp settings (2026-11-08, Teams → the team → WhatsApp): its follow-ups and its first reply. */
 export interface WATeamSettings {
   team: { id: string; name: string }; canEdit: boolean;
   /** False: never set — everything off, the steps shown are the suggested ones. */
   saved: boolean;
+  /** The server keeps who each message is for (2026-12-09) — absent from an older server: the choice is not shown. */
+  audiences?: boolean;
   enabled: boolean; startedAt: string | null; dailyLimit: number; steps: WAFollowupStep[];
   /** `skipWords`: a first message with one of these words or phrases gets no first reply (absent from an older server). */
   firstReply: { enabled: boolean; startedAt: string | null; items: WAFirstReplyItem[]; skipWords?: string[] };
@@ -110,7 +120,7 @@ export interface WATeamSettings {
 export interface WAStatusRule { id?: string; keywords: string[]; status: string; lostReason: string }
 /** `reply`: "saved:<message id>" or "group:<group id>". */
 export interface WAKeywordRule { id?: string; keywords: string[]; reply: string; onceDays: number }
-export interface WASavedItem { id?: string; title: string; text: string; file: WAFollowupStep["file"]; voice: boolean }
+export interface WASavedItem { id?: string; title: string; text: string; file: WAFollowupStep["file"]; voice: boolean; to?: WAAudience }
 export interface WASavedGroup { id?: string; name: string; items: WASavedItem[] }
 export interface WARecentFollowup {
   id: string; at: string; body: string; step: number; of: number; ownerId: string; ownerName: string; chat: string; phone: string; lead: WALead | null;
@@ -322,13 +332,15 @@ export function useWhatsAppForward() {
 export interface WASavedMessage {
   id: string; kind: "first_reply" | "followup" | "library"; step: number; label: string; text: string;
   file: { name: string; mime: string } | null; voice: boolean;
+  /** Who it is for (2026-12-09) — the list for a chat holds only the ones for its number's country. */
+  to?: WAAudience;
   /** A team's saved message: its group (2026-11-08). */
   group?: { id: string; name: string };
 }
-export function useWhatsAppSavedMessages(enabled: boolean) {
+export function useWhatsAppSavedMessages(enabled: boolean, chat = "") {
   return useQuery({
-    queryKey: ["whatsapp", "saved-messages", sendAs],
-    queryFn: async () => data<WASavedMessage[]>(await api.get("/whatsapp/saved-messages", { params: as() })),
+    queryKey: ["whatsapp", "saved-messages", sendAs, chat],
+    queryFn: async () => data<WASavedMessage[]>(await api.get("/whatsapp/saved-messages", { params: { ...as(), ...(chat ? { chat } : {}) } })),
     enabled,
     staleTime: 30_000,
   });
@@ -386,10 +398,12 @@ export function useSaveTeamWhatsApp() {
   const refresh = useRefresh();
   return useMutation({
     mutationFn: async (v: { teamId: string; enabled: boolean; dailyLimit: number; steps: WAFollowupStep[]; firstReply: { enabled: boolean; items: WAFirstReplyItem[]; skipWords?: string[] }; savedGroups: WASavedGroup[];
-      keywordReplies: { enabled: boolean; rules: WAKeywordRule[] }; statusRules?: { enabled: boolean; rules: WAStatusRule[] } }) =>
+      keywordReplies: { enabled: boolean; rules: WAKeywordRule[] }; statusRules?: { enabled: boolean; rules: WAStatusRule[] }; audiences?: boolean }) =>
       data<WATeamSettings>(await api.put(`/whatsapp/followups/team/${v.teamId}`, {
         enabled: v.enabled, dailyLimit: v.dailyLimit, steps: v.steps, firstReply: v.firstReply, savedGroups: v.savedGroups, keywordReplies: v.keywordReplies,
         ...(v.statusRules ? { statusRules: v.statusRules } : {}),
+        // Says each message's "who gets it" is being sent — without it the server keeps what it has.
+        ...(v.audiences ? { audiences: true } : {}),
       })),
     onSuccess: refresh,
   });

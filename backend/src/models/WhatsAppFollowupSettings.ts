@@ -12,6 +12,8 @@ export interface IFollowupStep {
   waitMinutes: number;
   text: string;
   file: { file: string; name: string; mime: string; size: number } | null;
+  /** Who gets it (a team's, 2026-12-09): "all" (or nothing), "in", "ae", "other" — services/whatsapp/audience.ts. */
+  to?: string;
 }
 
 /** One part of the automatic first reply: words, a file (a voice note when it can be one), or a file with words. */
@@ -19,6 +21,8 @@ export interface IFirstReplyItem {
   text: string;
   file: { file: string; name: string; mime: string; size: number } | null;
   voice: boolean;
+  /** Who gets it — as a follow-up step's. */
+  to?: string;
 }
 
 export interface ITeamMessageSet {

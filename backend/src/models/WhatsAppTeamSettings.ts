@@ -9,7 +9,8 @@ import type { IFirstReplyItem, IFollowupStep } from "./WhatsAppFollowupSettings.
  *
  * The one-for-everyone document before it (whatsapp_followup_settings) was moved here once, to AI Academy.
  */
-export interface ISavedItem { _id: Types.ObjectId; title: string; text: string; file: { file: string; name: string; mime: string; size: number } | null; voice: boolean }
+/** `to` (2026-12-09): who gets it — "all", "in" (+91), "ae" (+971), "other"; services/whatsapp/audience.ts. */
+export interface ISavedItem { _id: Types.ObjectId; title: string; text: string; file: { file: string; name: string; mime: string; size: number } | null; voice: boolean; to?: string }
 export interface ISavedGroup { _id: Types.ObjectId; name: string; items: ISavedItem[] }
 /** `reply`: "saved:<item id>" or "group:<group id>" — one of the team's saved messages, or a whole group in order. */
 export interface IKeywordRule { _id: Types.ObjectId; keywords: string[]; reply: string; onceDays: number }
@@ -63,6 +64,7 @@ const settingsSchema = new Schema<IWhatsAppTeamSettings>(
         waitMinutes: { type: Number, required: true },
         text: { type: String, required: true, maxlength: 1000 },
         file: { type: fileSchema, default: null },
+        to: { type: String, default: "all" },
       }, { _id: false })],
       default: [],
     },
@@ -74,6 +76,7 @@ const settingsSchema = new Schema<IWhatsAppTeamSettings>(
           text: { type: String, default: "", maxlength: 1000 },
           file: { type: fileSchema, default: null },
           voice: { type: Boolean, default: false },
+          to: { type: String, default: "all" },
         }, { _id: false })],
         default: [],
       },
@@ -88,6 +91,7 @@ const settingsSchema = new Schema<IWhatsAppTeamSettings>(
             text: { type: String, default: "", maxlength: 1000 },
             file: { type: fileSchema, default: null },
             voice: { type: Boolean, default: false },
+            to: { type: String, default: "all" },
           })],
           default: [],
         },

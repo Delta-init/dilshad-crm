@@ -1091,3 +1091,12 @@ The Call button's "3CX call" rang only a 3CX web client or desktop app; with jus
 only the web client's page opened, so nothing dialled on a mobile. `pickDevice` now falls back to the phone app, and
 with no app signed in at that moment the extension itself is rung (3CX wakes the phone app by push); only when 3CX
 can't ring that either is it refused ("No 3CX app is open on extension X"). Web client, then desktop app, still first.
+
+## WhatsApp: a message per country (2026-12-09)
+Every team message — follow-up step, first-reply part, saved message — says who gets it: `to` = `all` (default), `in`
+(+91), `ae` (+971, or a UAE mobile written 05…), `other`. The country comes from the chat's number (a hidden-ID chat:
+the number kept on its messages, else the lead's phone, else `other`). Follow-ups count their chain over the steps for
+that country; the first reply and a keyword reply send only the parts that fit and are closed `no_audience` when none
+does. `GET /whatsapp/saved-messages?chat=` lists only what fits the chat; sending a whole group or the whole first reply
+sends what fits (409 when nothing does); one message picked by hand goes as picked. A screen that sends no
+`audiences: true` keeps what was set.

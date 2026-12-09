@@ -15,6 +15,7 @@ import { User } from "../models/User.js";
 import { WhatsAppLink, WhatsAppMessage } from "../models/WhatsAppMessage.js";
 import { LeadService } from "../services/leadService.js";
 import { phoneKey, phoneKeys } from "../services/whatsapp/leads.js";
+import { countryOfChat } from "../services/whatsapp/audience.js";
 import { canWhatsApp, isSuperAdmin, leadScope, readableOwners, visibleHolders, type Viewer } from "../services/whatsapp/access.js";
 import { chatExists, holdChat, holdersOf, nameOf } from "../services/whatsapp/holders.js";
 import { phoneOwnerOf, setSharers, sharedFrom, sharersOf, SharingError, tellees } from "../services/whatsapp/sharing.js";
@@ -673,7 +674,10 @@ router.get("/saved-messages", checkPermission("whatsapp", "create"), async (req:
   try {
     const phone = await sendPhone(req, res);
     if (!phone) return;
-    sendSuccess(res, "Saved messages", await listSavedMessages(phone === await phoneOf(req) ? req.user!.userId : phone));
+    // For a chat (?chat=…): only the messages for its number's country (2026-12-09).
+    const chat = str(req.query.chat, 120);
+    const country = chat ? await countryOfChat(phone, chat.includes("@") ? chat : toIntl(chat), phoneKeys(chat)[0] ?? "") : null;
+    sendSuccess(res, "Saved messages", await listSavedMessages(phone === await phoneOf(req) ? req.user!.userId : phone, country));
   } catch (err) { next(err); }
 });
 

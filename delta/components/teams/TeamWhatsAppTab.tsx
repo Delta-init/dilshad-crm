@@ -80,7 +80,7 @@ export function TeamWhatsAppTab({ teamId }: { teamId: string }) {
       if (stRules.some((x) => !x.keywords.length || !x.status || (x.status === "lost" && !x.lostReason))) { toast.error("Each status rule needs a word and a status"); return; }
       if (stOn && !stRules.length) { toast.error("Add a status rule, or switch them off"); return; }
       // An older server has no status rules: nothing of them is sent to it.
-      const r = await save.mutateAsync({ teamId, enabled, dailyLimit: limit, steps, firstReply: { enabled: frOn, items: frItems, skipWords }, savedGroups: groups, keywordReplies: { enabled: kwOn, rules },
+      const r = await save.mutateAsync({ teamId, enabled, dailyLimit: limit, steps, firstReply: { enabled: frOn, items: frItems, skipWords }, savedGroups: groups, audiences: !!data.audiences, keywordReplies: { enabled: kwOn, rules },
         ...(data.statusRules ? { statusRules: { enabled: stOn, rules: stRules } } : {}) });
       toast.success(`Saved — follow-ups ${r.enabled ? "on" : "off"}, first reply ${r.firstReply.enabled ? "on" : "off"} for ${data.team.name}`);
     } catch (e) { toast.error(errMsg(e, "Not saved")); }
@@ -139,14 +139,14 @@ export function TeamWhatsAppTab({ teamId }: { teamId: string }) {
                 <Input id={`wa-limit-${teamId}`} type="number" min={1} max={300} className="h-8 w-20" value={limit} onChange={(e) => setLimit(Number(e.target.value))} />
                 <span className="text-sm text-muted-foreground">a day from each person&apos;s WhatsApp (one every 1–2 minutes)</span>
               </div>
-              <StepsEditor steps={steps} setSteps={setSteps} />
+              <StepsEditor steps={steps} setSteps={setSteps} audiences={!!data.audiences} />
             </CardContent>
           </Card>
         </motion.div>
 
         {/* First reply */}
         <motion.div variants={listItemVariants} initial="hidden" animate="visible">
-          <FirstReplyEditor id={`wa-fr-${teamId}`} on={frOn} setOn={setFrOn} items={frItems} setItems={setFrItems}
+          <FirstReplyEditor id={`wa-fr-${teamId}`} audiences={!!data.audiences} on={frOn} setOn={setFrOn} items={frItems} setItems={setFrItems}
             help={`When someone messages the WhatsApp of someone in ${data.team.name} for the first time ever, these go out a minute later, in order — unless someone answered them first.`} />
         </motion.div>
         {/* Words that stop the first reply (2026-11-27) */}
@@ -183,9 +183,10 @@ export function TeamWhatsAppTab({ teamId }: { teamId: string }) {
               <CardTitle className="flex items-center gap-2 text-base"><BookmarkCheck className="h-4 w-4 text-primary" />Saved messages</CardTitle>
               <p className="text-xs text-muted-foreground">
                 Ready answers for the team, in groups. Anyone in {data.team.name} sends one — or a whole group, in order — from a chat&apos;s bookmark button, any time.
+                {data.audiences && " Each message says who gets it: Everyone, India (+91), UAE (+971) or Other countries — a chat is offered only the ones for its number, so the same answer can be saved once per country."}
               </p>
             </CardHeader>
-            <CardContent><SavedGroupsEditor groups={groups} setGroups={setGroups} /></CardContent>
+            <CardContent><SavedGroupsEditor groups={groups} setGroups={setGroups} audiences={!!data.audiences} /></CardContent>
           </Card>
         </motion.div>
 
