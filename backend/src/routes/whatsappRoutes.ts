@@ -699,7 +699,8 @@ router.post("/send-saved", checkPermission("whatsapp", "create"), async (req: Au
       text: (c, t, o) => { const g = gap; gap = 0; return queueText(phone, c, t, { ...o, gapMs: g, batch }); },
       file: (c, b, m, n, cap, v, o) => { const g = gap; gap = 0; return queueFile(phone, c, b, m, n, cap, v, { ...o, gapMs: g, batch }); },
       pause: async (ms) => { gap = ms; },
-    });
+      // Whose team's messages: as GET /saved-messages lists them.
+    }, phone === await phoneOf(req) ? req.user!.userId : phone);
     await startedBy(req, phone, to, existed);
     sendSuccess(res, "Queued", { chat: to, ...result });
   } catch (err) { fail(res, next, err); }
