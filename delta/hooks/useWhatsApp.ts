@@ -128,7 +128,8 @@ export interface WARecentFollowup {
 export interface WALeadCard {
   followup?: WAFollowup;
   numbers: string[]; canSend: boolean; canLink: boolean; linked: boolean; me: string;
-  threads: { ownerId: string; ownerName: string; chat: string; phone: string; messages: WAMessage[] }[];
+  /** canReply: a Super Admin may send from this person's WhatsApp here — it is linked (2026-12-12). */
+  threads: { ownerId: string; ownerName: string; chat: string; phone: string; messages: WAMessage[]; canReply?: boolean }[];
 }
 export interface WALeadOption { id: string; name: string; phone: string; status: string }
 
@@ -236,17 +237,19 @@ export function useWhatsAppSend() {
   const later = () => { void refresh(); };
   return {
     text: useMutation({
-      mutationFn: async (v: { chat: string; text: string }) => data<{ chat: string }>(await api.post("/whatsapp/send", { ...v, ...as() }, { timeout: 60_000 })),
+      // ownerId: from that person's WhatsApp, for this message only (a Super Admin, 2026-12-12); else as the page set.
+      mutationFn: async (v: { chat: string; text: string; ownerId?: string }) =>
+        data<{ chat: string }>(await api.post("/whatsapp/send", { ...as(), ...v }, { timeout: 60_000 })),
       onSuccess: later,
     }),
     file: useMutation({
-      mutationFn: async (v: { chat: string; file: File; caption: string; voice?: boolean }) => {
+      mutationFn: async (v: { chat: string; file: File; caption: string; voice?: boolean; ownerId?: string }) => {
         const form = new FormData();
         form.append("chat", v.chat);
         form.append("caption", v.caption);
         form.append("file", v.file);
         if (v.voice) form.append("voice", "1");
-        if (sendAs) form.append("ownerId", sendAs);
+        if (v.ownerId || sendAs) form.append("ownerId", v.ownerId || sendAs);
         return data<{ chat: string }>(await api.post("/whatsapp/send-file", form, { headers: { "Content-Type": "multipart/form-data" }, timeout: 300_000 }));
       },
       onSuccess: later,
