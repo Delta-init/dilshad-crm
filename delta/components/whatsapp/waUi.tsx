@@ -1,7 +1,7 @@
 "use client";
 
 import { Fragment, useEffect, useRef, useState, type ClipboardEvent, type ChangeEvent, type ReactNode } from "react";
-import { Ban, Check, CheckCheck, Clock, FileText, Forward, Info, Loader2, Mic, Paperclip, RotateCcw, SendHorizontal, Smile, SmilePlus, Trash2, X } from "lucide-react";
+import { Ban, Check, CheckCheck, ChevronDown, Clock, FileText, Forward, Info, Loader2, Mic, Paperclip, RotateCcw, SendHorizontal, Smile, SmilePlus, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -334,10 +334,16 @@ export function Thread({ messages = [], empty = "No messages yet", className = "
   /** Forward on each message — where the reader has a linked WhatsApp of their own to send it from. */
 } & MessageActions) {
   const end = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLDivElement>(null);
   const last = messages[messages.length - 1]?.id;
   useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [last]);
+  // Scrolled up to read older ones (2026-12-12): a button back down to the newest.
+  const [away, setAway] = useState(false);
+  const onScroll = () => { const el = box.current; if (el) setAway(el.scrollHeight - el.scrollTop - el.clientHeight > 160); };
+  const toLatest = () => { const el = box.current; if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" }); };
   return (
-    <div className={cn("space-y-2 overflow-y-auto bg-[#efeae2] p-3 dark:bg-zinc-950", className)}>
+    <div className={cn("relative flex flex-col", className)}>
+    <div ref={box} onScroll={onScroll} className="min-h-0 flex-1 space-y-2 overflow-y-auto bg-[#efeae2] p-3 dark:bg-zinc-950">
       {messages.length === 0 && <p className="py-10 text-center text-sm text-muted-foreground">{empty}</p>}
       {messages.map((m, i) => (
         <Fragment key={m.id}>
@@ -348,6 +354,13 @@ export function Thread({ messages = [], empty = "No messages yet", className = "
         </Fragment>
       ))}
       <div ref={end} />
+    </div>
+      {away && (
+        <button type="button" onClick={toLatest} title="Latest messages" aria-label="Scroll to the latest messages"
+          className="absolute bottom-3 right-3 flex h-9 w-9 items-center justify-center rounded-full border bg-background text-muted-foreground shadow-md hover:text-foreground">
+          <ChevronDown className="h-5 w-5" />
+        </button>
+      )}
     </div>
   );
 }

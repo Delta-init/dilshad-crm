@@ -2,9 +2,10 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { History, Loader2, MessageCircle, Repeat } from "lucide-react";
+import { History, Loader2, Maximize2, MessageCircle, Repeat } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "@/lib/toast";
 import { Composer, Thread, WA_GREEN } from "@/components/whatsapp/waUi";
@@ -50,6 +51,8 @@ export function LeadWhatsAppCard({ leadId }: { leadId: string }) {
   const send = useWhatsAppSend();
   const older = useFetchOlderMessages();
   const [number, setNumber] = useState("");
+  // The chats in a big window (2026-12-12), to read and write more comfortably.
+  const [big, setBig] = useState(false);
   useEffect(() => { if (!number && data?.numbers?.length) setNumber(data.numbers[0]!); }, [data?.numbers, number]);
   if (!data) return null;
   const threads = data.threads ?? [];
@@ -57,11 +60,12 @@ export function LeadWhatsAppCard({ leadId }: { leadId: string }) {
   const others = threads.filter((t) => t.ownerId !== data.me);
   if (!threads.length && !data.canLink) return null;   // nothing to read, and not someone who could write
 
-  const sendText = async (text: string) => {
-    try { await send.text.mutateAsync({ chat: number, text }); } catch (e) { toast.error(errMsg(e, "Not sent")); throw e; }
+  // ownerId: a Super Admin writing from another person's WhatsApp, in that person's chat with them (2026-12-12).
+  const sendText = async (text: string, chat = number, ownerId?: string) => {
+    try { await send.text.mutateAsync({ chat, text, ...(ownerId ? { ownerId } : {}) }); } catch (e) { toast.error(errMsg(e, "Not sent")); throw e; }
   };
-  const sendFile = async (file: File, caption: string, voice = false) => {
-    try { await send.file.mutateAsync({ chat: number, file, caption, voice }); } catch (e) { toast.error(errMsg(e, "Not sent")); throw e; }
+  const sendFile = async (file: File, caption: string, voice = false, chat = number, ownerId?: string) => {
+    try { await send.file.mutateAsync({ chat, file, caption, voice, ...(ownerId ? { ownerId } : {}) }); } catch (e) { toast.error(errMsg(e, "Not sent")); throw e; }
   };
   const myMessages = mine.flatMap((t) => t.messages).sort((a, b) => String(a.at).localeCompare(String(b.at)));
   /** Older messages of your chat(s) with them, from your phone — they land a few seconds later. */
@@ -72,55 +76,84 @@ export function LeadWhatsAppCard({ leadId }: { leadId: string }) {
     } catch (e) { toast.error(errMsg(e, "Couldn't ask your phone")); }
   };
 
+  const body = (large: boolean) => (
+    <>
+          <FollowupLine leadId={leadId} f={data.followup} />
+          {data.canLink && (
+            <>
+              {data.canSend && myMessages.length > 0 && (
+                <div className="flex justify-center border-b bg-muted/30 py-1.5">
+                  <Button variant="ghost" size="sm" className="h-7 gap-1.5 text-xs" disabled={older.isPending} onClick={() => void loadOlder()}>
+                    {older.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <History className="h-3.5 w-3.5" />}Load older messages
+                  </Button>
+                </div>
+              )}
+              <Thread messages={myMessages} className={large ? "h-[55vh]" : "max-h-96 min-h-32"} empty={data.linked ? "No messages with them yet" : "Your WhatsApp is not linked"} />
+              {data.canSend && data.numbers.length > 0 && (
+                <>
+                  {data.numbers.length > 1 && (
+                    <div className="flex items-center gap-2 border-t px-3 py-2 text-sm">
+                      <span className="text-muted-foreground">To</span>
+                      <Select value={number} onValueChange={setNumber}>
+                        <SelectTrigger className="h-8 w-56"><SelectValue /></SelectTrigger>
+                        <SelectContent>{data.numbers.map((n) => <SelectItem key={n} value={n}>+{n}</SelectItem>)}</SelectContent>
+                      </Select>
+                    </div>
+                  )}
+                  <Composer onSendText={sendText} onSendFile={sendFile} placeholder={`Message +${number}`} />
+                </>
+              )}
+              {data.canSend && data.numbers.length === 0 && <p className="border-t p-3 text-center text-xs text-muted-foreground">No phone number on their record</p>}
+              {!data.linked && (
+                <p className="border-t p-3 text-center text-xs text-muted-foreground">
+                  <Link href="/whatsapp" className="text-primary hover:underline">Link your WhatsApp</Link> to message them from here
+                </p>
+              )}
+            </>
+          )}
+          {others.map((t) => (
+            <div key={`${t.ownerId}|${t.chat}`} className="border-t">
+              <p className="bg-muted/50 px-3 py-1.5 text-xs text-muted-foreground">
+                {t.ownerName}&apos;s WhatsApp{t.phone ? ` · +${t.phone}` : ""} — {t.canReply ? "you are writing from it as Super Admin" : "read only"}
+              </p>
+              <Thread messages={t.messages} className={large ? "h-[45vh]" : "max-h-80"} />
+              {t.canReply && (
+                <Composer
+                  onSendText={(text) => sendText(text, t.chat, t.ownerId)}
+                  onSendFile={(file, caption, voice) => sendFile(file, caption, voice, t.chat, t.ownerId)}
+                  placeholder={`Message from ${t.ownerName || "their"}'s WhatsApp`}
+                />
+              )}
+            </div>
+          ))}
+    </>
+  );
+
   return (
     <Card className="overflow-hidden border-border/50">
       <CardHeader className="border-b pb-3">
         <CardTitle className="flex items-center justify-between gap-2 text-base">
           <span className="flex items-center gap-2"><MessageCircle className="h-4 w-4" style={{ color: WA_GREEN }} />WhatsApp</span>
-          <Link href="/whatsapp" className="text-xs font-normal text-primary hover:underline">All chats</Link>
+          <span className="flex items-center gap-3">
+            <button type="button" onClick={() => setBig(true)} title="Open in a bigger window" aria-label="Open WhatsApp in a bigger window"
+              className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground">
+              <Maximize2 className="h-4 w-4" />
+            </button>
+            <Link href="/whatsapp" className="text-xs font-normal text-primary hover:underline">All chats</Link>
+          </span>
         </CardTitle>
       </CardHeader>
       <CardContent className="p-0">
-        <FollowupLine leadId={leadId} f={data.followup} />
-        {data.canLink && (
-          <>
-            {data.canSend && myMessages.length > 0 && (
-              <div className="flex justify-center border-b bg-muted/30 py-1.5">
-                <Button variant="ghost" size="sm" className="h-7 gap-1.5 text-xs" disabled={older.isPending} onClick={() => void loadOlder()}>
-                  {older.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <History className="h-3.5 w-3.5" />}Load older messages
-                </Button>
-              </div>
-            )}
-            <Thread messages={myMessages} className="max-h-96 min-h-32" empty={data.linked ? "No messages with them yet" : "Your WhatsApp is not linked"} />
-            {data.canSend && data.numbers.length > 0 && (
-              <>
-                {data.numbers.length > 1 && (
-                  <div className="flex items-center gap-2 border-t px-3 py-2 text-sm">
-                    <span className="text-muted-foreground">To</span>
-                    <Select value={number} onValueChange={setNumber}>
-                      <SelectTrigger className="h-8 w-56"><SelectValue /></SelectTrigger>
-                      <SelectContent>{data.numbers.map((n) => <SelectItem key={n} value={n}>+{n}</SelectItem>)}</SelectContent>
-                    </Select>
-                  </div>
-                )}
-                <Composer onSendText={sendText} onSendFile={sendFile} placeholder={`Message +${number}`} />
-              </>
-            )}
-            {data.canSend && data.numbers.length === 0 && <p className="border-t p-3 text-center text-xs text-muted-foreground">No phone number on their record</p>}
-            {!data.linked && (
-              <p className="border-t p-3 text-center text-xs text-muted-foreground">
-                <Link href="/whatsapp" className="text-primary hover:underline">Link your WhatsApp</Link> to message them from here
-              </p>
-            )}
-          </>
-        )}
-        {others.map((t) => (
-          <div key={`${t.ownerId}|${t.chat}`} className="border-t">
-            <p className="bg-muted/50 px-3 py-1.5 text-xs text-muted-foreground">{t.ownerName}&apos;s WhatsApp{t.phone ? ` · +${t.phone}` : ""} — read only</p>
-            <Thread messages={t.messages} className="max-h-80" />
-          </div>
-        ))}
+        {!big && body(false)}
       </CardContent>
+      <Dialog open={big} onOpenChange={setBig}>
+        <DialogContent className="flex max-h-[92vh] max-w-3xl flex-col gap-0 overflow-hidden p-0">
+          <DialogHeader className="border-b px-4 py-3">
+            <DialogTitle className="flex items-center gap-2 text-base"><MessageCircle className="h-4 w-4" style={{ color: WA_GREEN }} />WhatsApp</DialogTitle>
+          </DialogHeader>
+          <div className="min-h-0 flex-1 overflow-y-auto">{body(true)}</div>
+        </DialogContent>
+      </Dialog>
     </Card>
   );
 }

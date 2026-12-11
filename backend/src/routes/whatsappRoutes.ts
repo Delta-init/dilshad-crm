@@ -1033,7 +1033,10 @@ router.get("/lead/:leadId", checkPermission("whatsapp", "view"), checkPermission
       canLink,
       linked: mine.status === "connected",
       me: phone,
-      threads: [...threads.values()].sort((a, b) => Number(b.ownerId === phone) - Number(a.ownerId === phone)),
+      // A Super Admin replies from another person's WhatsApp, when it is linked (2026-12-12) — as on the WhatsApp page.
+      threads: [...threads.values()]
+        .map((t) => ({ ...t, canReply: canLink && admin(req) && t.ownerId !== phone && status(t.ownerId).status === "connected" }))
+        .sort((a, b) => Number(b.ownerId === phone) - Number(a.ownerId === phone)),
     });
   } catch (err) { next(err); }
 });
