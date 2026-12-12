@@ -88,7 +88,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         {/* Every Call button's dialogs: 3CX or phone, the call window, "How did the call go?" */}
         <CallFlowProvider>
           <Header />
-          <main className="flex-1 overflow-y-auto p-6"><CurrencyRedraw>{children}</CurrencyRedraw></main>
+          <main className="flex-1 overflow-y-auto p-6 pb-28 md:pb-6"><CurrencyRedraw>{children}</CurrencyRedraw></main>
         </CallFlowProvider>
       </div>
     </div>

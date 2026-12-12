@@ -40,7 +40,7 @@ const DrawerContent = React.forwardRef<
     /** Hide the drag handle — useful for side drawers */
     hideHandle?: boolean;
   }
->(({ className, children, hideHandle = false, ...props }, ref) => (
+>(({ className, children, hideHandle = false, onInteractOutside, onPointerDownOutside, ...props }, ref) => (
   <DrawerPortal>
     <DrawerOverlay />
     <DrawerPrimitive.Content
@@ -49,6 +49,9 @@ const DrawerContent = React.forwardRef<
         "fixed inset-x-0 bottom-0 z-50 mt-24 flex h-auto flex-col rounded-t-[10px] border bg-background",
         className
       )}
+      // Closes only on purpose (2026-12-12): a tap on the dark area does nothing; ✕, Cancel, Save or a drag down do.
+      onPointerDownOutside={onPointerDownOutside ?? ((e) => e.preventDefault())}
+      onInteractOutside={onInteractOutside ?? ((e) => e.preventDefault())}
       {...props}
     >
       {!hideHandle && (
