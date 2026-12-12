@@ -27,7 +27,7 @@ import { ImpersonationBanner } from "@/components/shared/ImpersonationBanner";
 export function Header() {
   const { user } = useAuthStore();
   const logout = useLogout();
-  const { toggleMobileDrawer, toggleSidebarCollapsed } = useUiStore();
+  const { toggleSidebarCollapsed } = useUiStore();
   const pathname = usePathname();
   const [commandOpen, setCommandOpen] = useState(false);
 
@@ -60,14 +60,7 @@ export function Header() {
     <header className="flex rounded-2xl scale-[.99] h-16 shrink-0 items-center justify-between border-b border-border/10  backdrop-blur-sm px-4 md:px-5">
       {/* ── Left: toggles + breadcrumb ── */}
       <div className="flex items-center gap-2">
-        {/* Mobile hamburger */}
-        <button
-          onClick={toggleMobileDrawer}
-          className="md:hidden flex items-center justify-center rounded-lg p-2 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
-          aria-label="Open navigation"
-        >
-          <Menu className="h-5 w-5" />
-        </button>
+        {/* Phones open every page from the dock's More (2026-12-12) — no menu button here. */}
 
         {/* Desktop sidebar collapse toggle */}
         <button

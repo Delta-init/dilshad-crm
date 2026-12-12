@@ -59,12 +59,14 @@ interface SheetContentProps
 const SheetContent = React.forwardRef<
   React.ElementRef<typeof SheetPrimitive.Content>,
   SheetContentProps
->(({ side = "right", className, children, hideClose = false, ...props }, ref) => (
+>(({ side = "right", className, children, hideClose = false, onInteractOutside, ...props }, ref) => (
   <SheetPortal>
     <SheetOverlay />
     <SheetPrimitive.Content
       ref={ref}
       className={cn(sheetVariants({ side }), className)}
+      // Closes only on purpose (2026-12-12): a tap outside does nothing; ✕ or Escape do.
+      onInteractOutside={onInteractOutside ?? ((e) => e.preventDefault())}
       {...props}
     >
       {children}
