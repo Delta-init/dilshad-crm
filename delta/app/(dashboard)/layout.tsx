@@ -10,6 +10,7 @@ import { useReminderNotifications } from "@/hooks/useReminderNotifications";
 import { useSyncedCurrency } from "@/hooks/useSyncedCurrency";
 import { CurrencyRedraw } from "@/components/shared/CurrencyRedraw";
 import { useActivityHeartbeat } from "@/hooks/useActivityHeartbeat";
+import { useActivityTracker } from "@/hooks/useActivityTracker";
 import { RecentPageTracker } from "@/components/shared/CommandPalette";
 import { SaleCelebration } from "@/components/shared/SaleCelebration";
 import { RewardsPopup } from "@/components/rewards/RewardsPopup";
@@ -31,6 +32,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   // The currency they see amounts in, from their account — the same on every device (2026-10-15).
   useSyncedCurrency();
   useActivityHeartbeat();
+  // The pages opened and the recordings listened to, for the Activity page's Timeline (2026-12-12).
+  useActivityTracker();
 
   useEffect(() => {
     if (typeof window !== "undefined" && !isAuthenticated) {

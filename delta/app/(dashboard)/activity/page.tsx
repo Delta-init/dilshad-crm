@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { AnimatePresence, motion } from "framer-motion";
 import {
+  ListTree,
   Activity,
   Users,
   Coffee,
@@ -34,10 +35,12 @@ import { listContainerVariants, listItemVariants, pageVariants } from "@/lib/ani
 import { useAuthStore } from "@/lib/store/authStore";
 import { useTeams } from "@/hooks/useTeams";
 import { useActivityPeople, useIdleStretches, useLoginEvents } from "@/hooks/useActivity";
+import { ActivityTimeline } from "@/components/activity/ActivityTimeline";
+import { dubaiDate } from "@/lib/dubaiDates";
 import type { IdleStretchEntry, LoginEventEntry, LoginEventKind, PersonActivity, PresenceStatus } from "@/types/activity";
 
 // ── Types ──────────────────────────────────────────────────────────────────────
-type Tab = "people" | "logins" | "idle";
+type Tab = "people" | "logins" | "idle" | "timeline";
 type BadgeVariant = "default" | "secondary" | "warning" | "success" | "destructive" | "outline";
 
 // ── Constants ──────────────────────────────────────────────────────────────────
@@ -48,6 +51,8 @@ const TABS: { key: Tab; label: string; icon: React.ElementType }[] = [
   { key: "people", label: "People", icon: Users },
   { key: "logins", label: "Sign-ins", icon: KeyRound },
   { key: "idle", label: "Idle alerts", icon: Coffee },
+  // Everything one person did on one day (2026-12-12) — the Super Admin only, like the whole page.
+  { key: "timeline", label: "Timeline", icon: ListTree },
 ];
 
 const FAIL_REASON: Record<string, string> = {
@@ -124,6 +129,8 @@ export default function ActivityPage() {
   const [kind, setKind] = useState<string>(ALL);
   const [loginsPage, setLoginsPage] = useState(1);
   const [idlePage, setIdlePage] = useState(1);
+  // The Timeline's day (a Dubai day).
+  const [day, setDay] = useState(() => dubaiDate());
 
   useEffect(() => {
     const t = setTimeout(() => setQuery(search.trim()), 350);
@@ -173,8 +180,8 @@ export default function ActivityPage() {
     );
   }
 
-  const refetch = () => (tab === "people" ? people.refetch() : tab === "logins" ? logins.refetch() : idle.refetch());
-  const fetching = tab === "people" ? people.isFetching : tab === "logins" ? logins.isFetching : idle.isFetching;
+  const refetch = () => (tab === "people" || tab === "timeline" ? people.refetch() : tab === "logins" ? logins.refetch() : idle.refetch());
+  const fetching = tab === "people" || tab === "timeline" ? people.isFetching : tab === "logins" ? logins.isFetching : idle.isFetching;
 
   return (
     <motion.div variants={pageVariants} initial="hidden" animate="visible" className="space-y-6">
@@ -309,7 +316,7 @@ export default function ActivityPage() {
       </div>
 
       <AnimatePresence>
-        {person && tab !== "people" && (
+        {person && tab !== "people" && tab !== "timeline" && (
           <motion.div initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.95 }}>
             <Badge variant="outline" className="max-w-full gap-1.5 py-1">
               <span className="truncate">{person.name}</span>
@@ -320,6 +327,11 @@ export default function ActivityPage() {
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* ── Timeline ── */}
+      {tab === "timeline" && (
+        <ActivityTimeline people={people.data?.items ?? []} day={day} onDay={setDay} maxDay={dubaiDate()} />
+      )}
 
       {/* ── People ── */}
       {tab === "people" && (
