@@ -3,6 +3,7 @@ import { readFile, rm } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { Types } from "mongoose";
 import { WhatsAppOutbox, type IWhatsAppOutbox } from "../../models/WhatsAppOutbox.js";
+import { WhatsAppMessage } from "../../models/WhatsAppMessage.js";
 import { emitToUser } from "../../socket.js";
 import { isConnected, LABEL, mediaPath, saveMedia, sendFile, sendText, toIntl, WhatsAppError, type Owner, type SendOpts } from "./service.js";
 
@@ -47,7 +48,8 @@ export function chatOf(chat: string): string {
   return phone;
 }
 
-export type QueueOpts = Pick<SendOpts, "forwarded" | "saved" | "by"> & { gapMs?: number; batch?: string };
+/** `replyTo`: the message here (its id) this one replies to (2026-12-13). */
+export type QueueOpts = Pick<SendOpts, "forwarded" | "saved" | "by"> & { gapMs?: number; batch?: string; replyTo?: string };
 
 function notLinked(ownerId: string) {
   if (!isConnected(ownerId)) throw new WhatsAppError("Your WhatsApp is not linked — link it on the WhatsApp page", 409);
@@ -56,7 +58,7 @@ function notLinked(ownerId: string) {
 async function add(ownerId: string, chat: string, row: Partial<IWhatsAppOutbox>, opts: QueueOpts): Promise<{ id: string; chat: string }> {
   const doc = await WhatsAppOutbox.create({
     owner: new Types.ObjectId(ownerId), chat, by: opts.by && opts.by.id !== ownerId ? { id: opts.by.id, name: opts.by.name } : null,
-    forwarded: opts.forwarded === true, saved: opts.saved ?? null, gapMs: Math.max(0, opts.gapMs ?? 0), batch: opts.batch ?? "",
+    forwarded: opts.forwarded === true, replyTo: opts.replyTo ?? "", saved: opts.saved ?? null, gapMs: Math.max(0, opts.gapMs ?? 0), batch: opts.batch ?? "",
     state: "queued", seq: nextSeq(), ...row,
   });
   tell(doc);
@@ -108,6 +110,11 @@ async function sendRow(row: IWhatsAppOutbox): Promise<void> {
   const ownerId = String(row.owner);
   const by: Owner | undefined = row.by ? { id: row.by.id, name: row.by.name } : undefined;
   const opts: SendOpts = { by, ...(row.forwarded ? { forwarded: true } : {}), ...(row.saved ? { saved: row.saved } : {}) };
+  // A reply: quoted when the message it answers is still here and on WhatsApp — otherwise it goes as a plain message.
+  if (row.replyTo && Types.ObjectId.isValid(row.replyTo)) {
+    const q = await WhatsAppMessage.findOne({ _id: row.replyTo, owner: row.owner, revoked: null }).select("messageId jid direction body").lean<{ messageId?: string; jid?: string; direction: string; body?: string } | null>();
+    if (q?.messageId) opts.replyTo = { id: q.messageId, jid: q.jid ?? "", fromMe: q.direction === "out", body: q.body ?? "" };
+  }
   if (!row.file) { await within(senders.text(ownerId, row.chat, row.text, opts), SEND_TIMEOUT_MS); return; }
   if (!existsSync(mediaPath(row.file.file))) throw new WhatsAppError("That file is no longer kept here");
   const buffer = await readFile(mediaPath(row.file.file));

@@ -1,7 +1,7 @@
 "use client";
 
 import { Fragment, useEffect, useRef, useState, type ClipboardEvent, type ChangeEvent, type ReactNode } from "react";
-import { Ban, Check, CheckCheck, ChevronDown, Clock, FileText, Forward, Info, Loader2, Mic, Paperclip, RotateCcw, SendHorizontal, Smile, SmilePlus, Trash2, X } from "lucide-react";
+import { Ban, Check, CheckCheck, ChevronDown, Clock, FileText, Forward, Info, Loader2, Mic, Paperclip, Reply, RotateCcw, SendHorizontal, Smile, SmilePlus, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -79,8 +79,48 @@ function ForwardButton({ onClick, out }: { onClick: () => void; out: boolean }) 
   );
 }
 
-/** What a chat's messages can do, where the reader may: forward, react, and — one that didn't go — send again or remove. */
+/** Reply on a message (2026-12-13) — shown on hover, and always on a touch screen. */
+function ReplyButton({ onClick, out }: { onClick: () => void; out: boolean }) {
+  return (
+    <button type="button" onClick={onClick} aria-label="Reply" title="Reply"
+      className={cn("self-center rounded-full bg-background/80 p-1.5 text-muted-foreground shadow-sm hover:text-foreground [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100",
+        out ? "order-first mr-1" : "ml-1")}>
+      <Reply className="h-3.5 w-3.5" />
+    </button>
+  );
+}
+
+/** Over a reply: the message it answers, as WhatsApp shows it — whose, and its words. */
+function QuoteBox({ quote, out }: { quote: NonNullable<WAMessage["quote"]>; out: boolean }) {
+  return (
+    <div className={cn("mb-1 rounded-md border-l-4 px-2 py-1 text-xs", quote.fromMe ? "border-emerald-500" : "border-sky-500",
+      out ? "bg-emerald-950/5 dark:bg-black/20" : "bg-black/5 dark:bg-white/5")}>
+      <p className={cn("font-semibold", quote.fromMe ? "text-emerald-700 dark:text-emerald-400" : "text-sky-700 dark:text-sky-400")}>{quote.fromMe ? "You" : "Them"}</p>
+      <p className="line-clamp-3 whitespace-pre-wrap break-words opacity-80">{quote.body || "A message"}</p>
+    </div>
+  );
+}
+
+/** Above the message box while replying (2026-12-13): the message being answered, and ✕ to stop replying. */
+export function ReplyBar({ m, onCancel }: { m: WAMessage; onCancel: () => void }) {
+  return (
+    <div className="flex items-center gap-2 border-t bg-muted/60 px-3 py-2">
+      <Reply className="h-4 w-4 shrink-0 text-emerald-600" />
+      <div className="min-w-0 flex-1 rounded-md border-l-4 border-emerald-500 bg-background/70 px-2 py-1 text-xs">
+        <p className="font-semibold text-emerald-700 dark:text-emerald-400">Replying to {m.direction === "out" ? "your message" : "them"}</p>
+        <p className="truncate text-muted-foreground">{m.body || "A message"}</p>
+      </div>
+      <button type="button" onClick={onCancel} aria-label="Stop replying" title="Stop replying" className="rounded-full p-1 text-muted-foreground hover:bg-muted hover:text-foreground">
+        <X className="h-4 w-4" />
+      </button>
+    </div>
+  );
+}
+
+/** What a chat's messages can do, where the reader may: reply, forward, react, and — one that didn't go — send again or remove. */
 export interface MessageActions {
+  /** Reply to it: a quote over what is sent next (2026-12-13). */
+  onReply?: (m: WAMessage) => void;
   onForward?: (m: WAMessage) => void;
   onReact?: (m: WAMessage, emoji: string) => void;
   onRetry?: (m: WAMessage) => void;
@@ -269,7 +309,7 @@ function FailedActions({ m, onRetry, onRemove }: { m: WAMessage; onRetry?: (m: W
   );
 }
 
-export function MessageBubble({ m, onForward, onReact, onRetry, onRemove, onDelete, onRestore, onRevoke }: { m: WAMessage } & MessageActions) {
+export function MessageBubble({ m, onReply, onForward, onReact, onRetry, onRemove, onDelete, onRestore, onRevoke }: { m: WAMessage } & MessageActions) {
   const out = m.direction === "out";
   // What can be done to it: nothing while it hasn't gone or once it is deleted, and a call is only a line.
   const live = !m.pending && !m.call && !m.deleted && !m.revoked;
@@ -289,6 +329,7 @@ export function MessageBubble({ m, onForward, onReact, onRetry, onRemove, onDele
           <RevokedLine m={m} />
           <DeletedLine m={m} onRestore={onRestore} />
         </div>
+        {onReply && live && <ReplyButton out={out} onClick={() => onReply(m)} />}
         {onForward && live && <ForwardButton out={out} onClick={() => onForward(m)} />}
         {onReact && live && <ReactButton m={m} out={out} onReact={onReact} />}
         {deletable && <DeleteButton m={m} out={out} onDelete={onDelete} onRevoke={onRevoke} />}
@@ -309,6 +350,7 @@ export function MessageBubble({ m, onForward, onReact, onRetry, onRemove, onDele
         out ? "rounded-br-md bg-[#d9fdd3] text-slate-900 dark:bg-emerald-900/70 dark:text-emerald-50" : "rounded-bl-md bg-white text-slate-900 dark:bg-zinc-800 dark:text-zinc-100",
       )}>
         {m.forwarded && <p className="mb-0.5 flex items-center gap-1 text-[11px] italic opacity-60"><Forward className="h-3 w-3" />Forwarded</p>}
+        {m.quote && <QuoteBox quote={m.quote} out={out} />}
         <Media media={m.media} />
         {!label && m.body && <p className="whitespace-pre-wrap break-words">{m.body}</p>}
         <p className={cn("mt-0.5 text-right text-[10px]", m.pending === "failed" ? "font-medium text-rose-600" : "opacity-60")}>
@@ -320,6 +362,7 @@ export function MessageBubble({ m, onForward, onReact, onRetry, onRemove, onDele
       <RevokedLine m={m} />
       <DeletedLine m={m} onRestore={onRestore} />
      </div>
+      {onReply && live && <ReplyButton out={out} onClick={() => onReply(m)} />}
       {onForward && live && <ForwardButton out={out} onClick={() => onForward(m)} />}
       {onReact && live && <ReactButton m={m} out={out} onReact={onReact} />}
       {deletable && <DeleteButton m={m} out={out} onDelete={onDelete} onRevoke={onRevoke} />}
@@ -329,7 +372,7 @@ export function MessageBubble({ m, onForward, onReact, onRetry, onRemove, onDele
 }
 
 /** A chat's messages, with a line for each day, kept scrolled to the newest. */
-export function Thread({ messages = [], empty = "No messages yet", className = "", onForward, onReact, onRetry, onRemove, onDelete, onRestore, onRevoke }: {
+export function Thread({ messages = [], empty = "No messages yet", className = "", onReply, onForward, onReact, onRetry, onRemove, onDelete, onRestore, onRevoke }: {
   messages?: WAMessage[]; empty?: string; className?: string;
   /** Forward on each message — where the reader has a linked WhatsApp of their own to send it from. */
 } & MessageActions) {
@@ -350,7 +393,7 @@ export function Thread({ messages = [], empty = "No messages yet", className = "
           {dayOf(m.at) !== dayOf(messages[i - 1]?.at) && (
             <div className="flex justify-center"><span className="rounded-md bg-background/90 px-2 py-0.5 text-[11px] text-muted-foreground shadow-sm">{dayLabel(m.at)}</span></div>
           )}
-          <MessageBubble m={m} onForward={onForward} onReact={onReact} onRetry={onRetry} onRemove={onRemove} onDelete={onDelete} onRestore={onRestore} onRevoke={onRevoke} />
+          <MessageBubble m={m} onReply={onReply} onForward={onForward} onReact={onReact} onRetry={onRetry} onRemove={onRemove} onDelete={onDelete} onRestore={onRestore} onRevoke={onRevoke} />
         </Fragment>
       ))}
       <div ref={end} />
@@ -457,13 +500,16 @@ function Attachment({ file, onRemove, disabled }: { file: File; onRemove: () => 
  * 25 MB). With nothing written the microphone takes Send's place, as on WhatsApp: tap it to record, then send or
  * throw the recording away. Enter sends; Shift+Enter is a new line; the smiley opens emojis where the cursor is.
  */
-export function Composer({ onSendText, onSendFile, disabled = false, placeholder = "Write a message", extra }: {
+export function Composer({ onSendText, onSendFile, disabled = false, placeholder = "Write a message", extra, replying, onCancelReply }: {
   onSendText: (text: string) => Promise<void>;
   onSendFile: (file: File, caption: string, voice?: boolean) => Promise<void>;
   disabled?: boolean;
   placeholder?: string;
   /** More buttons beside the clip — the saved messages on the WhatsApp page. */
   extra?: ReactNode;
+  /** The message being replied to (2026-12-13): shown over the box, ✕ to stop replying. */
+  replying?: WAMessage | null;
+  onCancelReply?: () => void;
 }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -562,6 +608,7 @@ export function Composer({ onSendText, onSendFile, disabled = false, placeholder
       onDragLeave={() => setDragging(false)}
       onDrop={(e) => { const f = e.dataTransfer?.files?.[0]; setDragging(false); if (f) { e.preventDefault(); attach(f); } }}
     >
+      {replying && onCancelReply && <ReplyBar m={replying} onCancel={onCancelReply} />}
       {file && <Attachment file={file} onRemove={() => setFile(null)} disabled={busy} />}
       <div className="flex items-end gap-2 border-t bg-muted/50 p-2">
         <input ref={fileRef} type="file" className="hidden" onChange={pick} />

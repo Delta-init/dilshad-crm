@@ -23,6 +23,8 @@ export interface IWhatsAppOutbox {
   file: { file: string; mime: string; name: string; size: number; keep: boolean } | null;
   voice: boolean;
   forwarded: boolean;
+  /** A reply (2026-12-13): the message here it quotes — sent as a quote, or plain if that one is gone by then. */
+  replyTo: string;
   saved: { kind: "followup" | "first_reply" | "library"; step: number; title?: string } | null;
   /** Parts of one saved group or first reply: the pause before this one, and the batch it belongs to. */
   gapMs: number;
@@ -43,6 +45,7 @@ const schema = new Schema<IWhatsAppOutbox>(
     file: { type: new Schema({ file: String, mime: String, name: String, size: Number, keep: Boolean }, { _id: false }), default: null },
     voice: { type: Boolean, default: false },
     forwarded: { type: Boolean, default: false },
+    replyTo: { type: String, default: "" },
     saved: { type: new Schema({ kind: String, step: Number, title: String }, { _id: false }), default: null },
     gapMs: { type: Number, default: 0 },
     batch: { type: String, default: "" },

@@ -17,6 +17,8 @@ export interface WAMessage {
   auto?: { kind?: "followup" | "first_reply" | "keyword"; step: number; of: number } | null;
   /** Sent by a person: forwarded from another chat (2026-10-28). */
   forwarded?: boolean;
+  /** A reply (2026-12-13): the message it answers — its words, and whether it was ours. */
+  quote?: { body: string; fromMe: boolean } | null;
   /** Sent by a person from the saved messages — which one (a team's saved message: "library", its title). */
   saved?: { kind?: "followup" | "first_reply" | "library"; step: number; title?: string } | null;
   /**
@@ -238,17 +240,19 @@ export function useWhatsAppSend() {
   return {
     text: useMutation({
       // ownerId: from that person's WhatsApp, for this message only (a Super Admin, 2026-12-12); else as the page set.
-      mutationFn: async (v: { chat: string; text: string; ownerId?: string }) =>
+      // replyTo: the message (its id here) this one replies to — sent as a quote (2026-12-13).
+      mutationFn: async (v: { chat: string; text: string; ownerId?: string; replyTo?: string }) =>
         data<{ chat: string }>(await api.post("/whatsapp/send", { ...as(), ...v }, { timeout: 60_000 })),
       onSuccess: later,
     }),
     file: useMutation({
-      mutationFn: async (v: { chat: string; file: File; caption: string; voice?: boolean; ownerId?: string }) => {
+      mutationFn: async (v: { chat: string; file: File; caption: string; voice?: boolean; ownerId?: string; replyTo?: string }) => {
         const form = new FormData();
         form.append("chat", v.chat);
         form.append("caption", v.caption);
         form.append("file", v.file);
         if (v.voice) form.append("voice", "1");
+        if (v.replyTo) form.append("replyTo", v.replyTo);
         if (v.ownerId || sendAs) form.append("ownerId", v.ownerId || sendAs);
         return data<{ chat: string }>(await api.post("/whatsapp/send-file", form, { headers: { "Content-Type": "multipart/form-data" }, timeout: 300_000 }));
       },

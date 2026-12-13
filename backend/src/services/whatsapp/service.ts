@@ -194,6 +194,14 @@ function bodyOf(m: proto.IMessage): string {
   return "";
 }
 
+/** The message this one replies to (a quote over it on WhatsApp), if it is a reply: WhatsApp's id for it and its words. */
+function quoteOf(m: proto.IMessage): { id: string; body: string } | null {
+  const ctx = (m.extendedTextMessage ?? m.imageMessage ?? m.videoMessage ?? m.audioMessage ?? m.documentMessage ?? m.stickerMessage)?.contextInfo;
+  if (!ctx?.stanzaId) return null;
+  const quoted = ctx.quotedMessage ? normalizeMessageContent(ctx.quotedMessage) : undefined;
+  return { id: ctx.stanzaId, body: quoted ? bodyOf(quoted).trim().slice(0, 300) : "" };
+}
+
 function mediaOf(m: proto.IMessage): { type: string; mime: string; fileName: string } | null {
   if (m.imageMessage) return { type: "image", mime: m.imageMessage.mimetype || "image/jpeg", fileName: "" };
   if (m.videoMessage) return { type: "video", mime: m.videoMessage.mimetype || "video/mp4", fileName: "" };
@@ -348,10 +356,15 @@ export async function receive(owner: Owner, sock: WASocket, msg: WAMessage, opts
   // One WhatsApp catches up on (after a reconnect) that we answered since is not unread (2026-12-07).
   const answered = !fromMe && !history && opts.quiet === true
     && !!(await WhatsAppMessage.exists({ owner: new Types.ObjectId(owner.id), chat: phone || jid, direction: "out", at: { $gte: at }, $or: [{ auto: null }, { auto: { $exists: false } }] }));
+  // A reply on WhatsApp: the message it quotes, as kept here when it is (whose it was, and its words if WhatsApp left them out).
+  const q = quoteOf(content);
+  const quotedHere = q ? await WhatsAppMessage.findOne({ owner: new Types.ObjectId(owner.id), messageId: q.id }).select("direction body").lean<{ direction: string; body?: string } | null>() : null;
+  const quote = q ? { id: q.id, body: q.body || (quotedHere?.body ?? "").slice(0, 300), fromMe: quotedHere ? quotedHere.direction === "out" : false } : null;
   const kept = await store({
     owner: new Types.ObjectId(owner.id), ownerName: owner.name,
     chat: phone || jid, phone, key, jid,
     direction: fromMe ? "out" : "in",
+    ...(quote ? { quote } : {}),
     body: body || LABEL[media!.type] || "File",
     messageId: msg.key.id ?? "",
     senderName: fromMe ? "From their phone" : msg.pushName || phone || "",
@@ -798,7 +811,16 @@ export type SendOpts = {
   saved?: { kind: "followup" | "first_reply" | "library"; step: number; title?: string };
   /** Who sent it, when not the WhatsApp's owner: someone it is shared with (sharing.ts) — named on the message. */
   by?: Owner;
+  /** A reply (2026-12-13): the message it quotes — WhatsApp's id for it, its chat's address, whether ours, its words. */
+  replyTo?: { id: string; jid: string; fromMe: boolean; body: string };
 };
+
+/** What WhatsApp needs to show a message as a reply to another (a quote over it). */
+function quotedFor(opts: SendOpts, jid: string): { quoted: WAMessage } | undefined {
+  const r = opts.replyTo;
+  if (!r?.id) return undefined;
+  return { quoted: { key: { remoteJid: r.jid || jid, fromMe: r.fromMe, id: r.id }, message: { conversation: r.body || " " } } as WAMessage };
+}
 
 async function keepSent(owner: Owner, to: { jid: string; phone: string }, chat: string, sentId: string, body: string,
   media: { type: string; mime: string; fileName: string; file: string; size: number } | null, opts: SendOpts = {}) {
@@ -814,6 +836,7 @@ async function keepSent(owner: Owner, to: { jid: string; phone: string }, chat: 
     read: true, media, at: new Date(), auto: opts.auto ?? null, ack: 2,
     ...(opts.forwarded ? { forwarded: true } : {}),
     ...(opts.saved ? { saved: opts.saved } : {}),
+    ...(opts.replyTo?.id ? { quote: { id: opts.replyTo.id, body: opts.replyTo.body.slice(0, 300), fromMe: opts.replyTo.fromMe } } : {}),
   });
   // A person answered (not an automatic message): what they said before it is read.
   if (kept && !opts.auto) await readUpTo(owner.id, kept.chat, new Date()).catch(() => 0);
@@ -835,7 +858,7 @@ export async function sendText(userId: string, chat: string, text: string, opts:
   const sock = connected(userId);
   const owner = await ownerOf(userId);
   const to = await target(sock, chat, userId);
-  const sent = await sock.sendMessage(to.jid, { text });
+  const sent = await sock.sendMessage(to.jid, { text }, quotedFor(opts, to.jid));
   return keepSent(owner, to, chat, sent?.key?.id ?? "", text, null, opts);
 }
 
@@ -871,7 +894,7 @@ export async function sendFile(userId: string, chat: string, buffer: Buffer, mim
   if (voice) {
     const note = await asVoiceNote(buffer, mime).catch(() => { throw new WhatsAppError("That recording could not be sent as a voice note — record it again"); });
     if (note) {
-      const sent = await sock.sendMessage(to.jid, { audio: note, mimetype: VOICE_MIME, ptt: true });
+      const sent = await sock.sendMessage(to.jid, { audio: note, mimetype: VOICE_MIME, ptt: true }, quotedFor(opts, to.jid));
       const saved = await saveMedia(owner.id, note, "audio/ogg", "");
       return keepSent(owner, to, chat, sent?.key?.id ?? "", LABEL.ptt!, { type: "audio", mime: "audio/ogg", fileName: "", file: saved.file, size: saved.size }, opts);
     }
@@ -879,7 +902,7 @@ export async function sendFile(userId: string, chat: string, buffer: Buffer, mim
   const type = mime.startsWith("image/") ? "image" : mime.startsWith("video/") ? "video" : mime.startsWith("audio/") ? "audio" : "document";
   const content = type === "image" ? { image: buffer, caption } : type === "video" ? { video: buffer, caption }
     : type === "audio" ? { audio: buffer, mimetype: mime, ptt: false } : { document: buffer, mimetype: mime, fileName, caption };
-  const sent = await sock.sendMessage(to.jid, content);
+  const sent = await sock.sendMessage(to.jid, content, quotedFor(opts, to.jid));
   // A file kept once already (a follow-up's video, sent to many) is pointed at, not copied again for each.
   const saved = opts.storedFile ? { file: opts.storedFile, size: buffer.length } : await saveMedia(owner.id, buffer, mime, fileName);
   return keepSent(owner, to, chat, sent?.key?.id ?? "", caption || (type === "document" ? `📄 ${fileName || "Document"}` : LABEL[type]!),

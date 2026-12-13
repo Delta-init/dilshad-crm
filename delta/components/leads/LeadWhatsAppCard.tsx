@@ -10,8 +10,8 @@ import { ResponsiveDialog, ResponsiveDialogContent, ResponsiveDialogHeader, Resp
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "@/lib/toast";
 import { Composer, Thread, WA_GREEN } from "@/components/whatsapp/waUi";
-import { SavedMessagesButton } from "@/components/whatsapp/ForwardAndSaved";
-import { errMsg, useFetchOlderMessages, useLeadFollowupStop, useLeadWhatsApp, useWhatsAppSend, type WAFollowup } from "@/hooks/useWhatsApp";
+import { ForwardDialog, SavedMessagesButton } from "@/components/whatsapp/ForwardAndSaved";
+import { errMsg, useFetchOlderMessages, useLeadFollowupStop, useLeadWhatsApp, useWhatsAppDeleteMessage, useWhatsAppReact, useWhatsAppSend, useWhatsAppStatus, type WAFollowup, type WAMessage } from "@/hooks/useWhatsApp";
 
 const when = (iso?: string) => (iso ? new Date(iso).toLocaleString("en-GB", { timeZone: "Asia/Dubai", weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "");
 
@@ -60,6 +60,15 @@ export function LeadWhatsAppCard({ leadId, popup }: {
   const [number, setNumber] = useState("");
   // The chats in a big window (2026-12-12), to read and write more comfortably.
   const [big, setBig] = useState(false);
+  // On each message, as on the WhatsApp page (2026-12-13): reply (in your chat, or a Super Admin's in theirs), forward,
+  // react and delete — in your own chat with them.
+  const shown = !popup || popup.open;
+  const { data: st } = useWhatsAppStatus(shown);
+  const react = useWhatsAppReact();
+  const del = useWhatsAppDeleteMessage();
+  const [forwarding, setForwarding] = useState<WAMessage | null>(null);
+  /** The message being replied to, and in which thread ("mine", or `${ownerId}|${chat}` for another person's). */
+  const [replying, setReplying] = useState<{ thread: string; m: WAMessage } | null>(null);
   useEffect(() => { if (!number && data?.numbers?.length) setNumber(data.numbers[0]!); }, [data?.numbers, number]);
   if (!data && !popup) return null;
   const threads = data?.threads ?? [];
@@ -68,11 +77,25 @@ export function LeadWhatsAppCard({ leadId, popup }: {
   if (!popup && !threads.length && !data?.canLink) return null;   // nothing to read, and not someone who could write
 
   // ownerId: a Super Admin writing from another person's WhatsApp, in that person's chat with them (2026-12-12).
+  // A reply: only in the thread it was picked in; the bar closes once it is sent.
+  const replyIn = (thread: string) => (replying?.thread === thread ? replying.m.id : undefined);
   const sendText = async (text: string, chat = number, ownerId?: string) => {
-    try { await send.text.mutateAsync({ chat, text, ...(ownerId ? { ownerId } : {}) }); } catch (e) { toast.error(errMsg(e, "Not sent")); throw e; }
+    const thread = ownerId ? `${ownerId}|${chat}` : "mine";
+    const replyTo = replyIn(thread);
+    try { await send.text.mutateAsync({ chat, text, ...(ownerId ? { ownerId } : {}), ...(replyTo ? { replyTo } : {}) }); setReplying(null); } catch (e) { toast.error(errMsg(e, "Not sent")); throw e; }
   };
   const sendFile = async (file: File, caption: string, voice = false, chat = number, ownerId?: string) => {
-    try { await send.file.mutateAsync({ chat, file, caption, voice, ...(ownerId ? { ownerId } : {}) }); } catch (e) { toast.error(errMsg(e, "Not sent")); throw e; }
+    const thread = ownerId ? `${ownerId}|${chat}` : "mine";
+    const replyTo = replyIn(thread);
+    try { await send.file.mutateAsync({ chat, file, caption, voice, ...(ownerId ? { ownerId } : {}), ...(replyTo ? { replyTo } : {}) }); setReplying(null); } catch (e) { toast.error(errMsg(e, "Not sent")); throw e; }
+  };
+  const canAct = !!data?.canSend;
+  const myActions = {
+    onReply: canAct ? (m: WAMessage) => setReplying({ thread: "mine", m }) : undefined,
+    onForward: st?.me?.status === "connected" ? setForwarding : undefined,
+    onReact: canAct ? (m: WAMessage, emoji: string) => react.mutate({ messageId: m.id, emoji }, { onError: (e) => toast.error(errMsg(e, "Couldn't react")) }) : undefined,
+    onDelete: canAct ? (m: WAMessage) => del.remove.mutate(m.id, { onSuccess: () => toast.success("Deleted from the CRM — it stays on WhatsApp"), onError: (e) => toast.error(errMsg(e, "Couldn't delete it")) }) : undefined,
+    onRevoke: canAct ? (m: WAMessage) => del.revoke.mutate(m.id, { onSuccess: () => toast.success("Deleted for everyone"), onError: (e) => toast.error(errMsg(e, "Couldn't delete it for everyone")) }) : undefined,
   };
   const myMessages = mine.flatMap((t) => t.messages).sort((a, b) => String(a.at).localeCompare(String(b.at)));
   /** Older messages of your chat(s) with them, from your phone — they land a few seconds later. */
@@ -95,7 +118,7 @@ export function LeadWhatsAppCard({ leadId, popup }: {
                   </Button>
                 </div>
               )}
-              <Thread messages={myMessages} className={large ? "h-[42dvh] md:h-[55vh]" : "max-h-96 min-h-32"} empty={data.linked ? "No messages with them yet" : "Your WhatsApp is not linked"} />
+              <Thread messages={myMessages} className={large ? "h-[42dvh] md:h-[55vh]" : "max-h-96 min-h-32"} empty={data.linked ? "No messages with them yet" : "Your WhatsApp is not linked"} {...myActions} />
               {data.canSend && data.numbers.length > 0 && (
                 <>
                   {data.numbers.length > 1 && (
@@ -108,6 +131,7 @@ export function LeadWhatsAppCard({ leadId, popup }: {
                     </div>
                   )}
                   <Composer onSendText={sendText} onSendFile={sendFile} placeholder={`Message +${number}`}
+                    replying={replying?.thread === "mine" ? replying.m : null} onCancelReply={() => setReplying(null)}
                     // Your team's saved messages and groups, as on the WhatsApp page (2026-12-13).
                     extra={number ? <SavedMessagesButton chat={number} inDialog={large} /> : undefined} />
                 </>
@@ -125,12 +149,14 @@ export function LeadWhatsAppCard({ leadId, popup }: {
               <p className="bg-muted/50 px-3 py-1.5 text-xs text-muted-foreground">
                 {t.ownerName}&apos;s WhatsApp{t.phone ? ` · +${t.phone}` : ""} — {t.canReply ? "you are writing from it as Super Admin" : "read only"}
               </p>
-              <Thread messages={t.messages} className={large ? "h-[36dvh] md:h-[45vh]" : "max-h-80"} />
+              <Thread messages={t.messages} className={large ? "h-[36dvh] md:h-[45vh]" : "max-h-80"}
+                onReply={t.canReply ? (m) => setReplying({ thread: `${t.ownerId}|${t.chat}`, m }) : undefined} />
               {t.canReply && (
                 <Composer
                   onSendText={(text) => sendText(text, t.chat, t.ownerId)}
                   onSendFile={(file, caption, voice) => sendFile(file, caption, voice, t.chat, t.ownerId)}
                   placeholder={`Message from ${t.ownerName || "their"}'s WhatsApp`}
+                  replying={replying?.thread === `${t.ownerId}|${t.chat}` ? replying.m : null} onCancelReply={() => setReplying(null)}
                 />
               )}
             </div>
@@ -143,6 +169,7 @@ export function LeadWhatsAppCard({ leadId, popup }: {
     return (
       // On a phone a drawer from the bottom (the user, 2026-12-13: "drawer instead of popup in mobile"), the
       // message box at its foot; on a computer the same big window as the card's.
+      <>
       <ResponsiveDialog open={popup.open} onOpenChange={popup.onOpenChange}>
         <ResponsiveDialogContent desktopClassName="flex max-h-[92vh] max-w-3xl flex-col gap-0 overflow-hidden p-0">
           <ResponsiveDialogHeader className="border-b px-4 py-3 pr-12">
@@ -157,6 +184,8 @@ export function LeadWhatsAppCard({ leadId, popup }: {
           </div>
         </ResponsiveDialogContent>
       </ResponsiveDialog>
+      <ForwardDialog message={forwarding} myId={st?.me?.phoneOwnerId || st?.me?.id || ""} onClose={() => setForwarding(null)} />
+      </>
     );
   }
   return (
@@ -184,6 +213,7 @@ export function LeadWhatsAppCard({ leadId, popup }: {
           <div className="min-h-0 flex-1 overflow-y-auto">{body(true)}</div>
         </DialogContent>
       </Dialog>
+      <ForwardDialog message={forwarding} myId={st?.me?.phoneOwnerId || st?.me?.id || ""} onClose={() => setForwarding(null)} />
     </Card>
   );
 }

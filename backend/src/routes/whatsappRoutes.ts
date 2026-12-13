@@ -172,6 +172,7 @@ router.get("/followups/file-view", async (req, res, next) => {
 type MessageDoc = { _id: Types.ObjectId; direction: string; body?: string; at: Date; senderName?: string; sentByName?: string;
   media?: { type: string; mime: string; fileName: string; size: number; file: string } | null; auto?: { kind?: string; step: number; of: number } | null;
   forwarded?: boolean; saved?: { kind?: string; step: number; title?: string } | null;
+  quote?: { id?: string; body?: string; fromMe?: boolean } | null;
   ack?: number; reactions?: { from: string; emoji: string }[]; call?: { video?: boolean; status: string } | null;
   deleted?: { byName?: string; at: Date } | null; revoked?: { byName?: string; at: Date } | null;
   ackAt?: { delivered?: Date | null; read?: Date | null } | null; history?: boolean };
@@ -198,6 +199,8 @@ const shape = (m: MessageDoc, viewerId: string, superAdmin = false) => {
   auto: m.auto ? { kind: m.auto.kind ?? "followup", step: m.auto.step, of: m.auto.of } : null,
   // By a person: forwarded from another chat, or one of the saved messages (which).
   forwarded: m.forwarded === true,
+  // A reply: the words of the message it quotes, and whether that one was ours (2026-12-13).
+  quote: m.quote && !gone ? { body: m.quote.body ?? "", fromMe: m.quote.fromMe === true } : null,
   saved: m.saved ? { kind: m.saved.kind ?? "followup", step: m.saved.step, title: m.saved.title ?? "" } : null,
   // One of ours: how far it got — 2 sent, 3 delivered, 4 read, 5 played. Null where WhatsApp never said.
   ack: m.direction === "out" && m.ack ? m.ack : null,
@@ -514,7 +517,20 @@ router.post("/history-all", checkPermission("whatsapp", "view"), async (req: Aut
   } catch (err) { fail(res, next, err); }
 });
 
-/** POST /whatsapp/send { chat, text } — from your own WhatsApp; chat is the number (or a chat's address). */
+/**
+ * A reply's `replyTo` (2026-12-13): the id of a message here in the same chat of the same WhatsApp, not deleted for
+ * everyone. "" when there is none; null when it is refused (answered 400 here).
+ */
+async function replyTarget(req: AuthenticatedRequest, res: Response, owner: string, chat: string): Promise<string | null> {
+  const id = str(req.body?.replyTo, 40);
+  if (!id) return "";
+  const ok = Types.ObjectId.isValid(id) && Types.ObjectId.isValid(owner)
+    && !!(await WhatsAppMessage.exists({ _id: id, owner: new Types.ObjectId(owner), chat, revoked: null, messageId: { $ne: "" } }));
+  if (!ok) { sendError(res, "That message can't be replied to — it isn't in this chat", 400); return null; }
+  return id;
+}
+
+/** POST /whatsapp/send { chat, text, replyTo? } — from your own WhatsApp; chat is the number (or a chat's address). replyTo: a reply to that message. */
 router.post("/send", checkPermission("whatsapp", "create"), async (req: AuthenticatedRequest, res, next) => {
   try {
     const chat = str(req.body?.chat, 120), text = String(req.body?.text ?? "").trim().slice(0, 4000);
@@ -523,9 +539,11 @@ router.post("/send", checkPermission("whatsapp", "create"), async (req: Authenti
     if (!phone) return;
     const to = chat.includes("@") ? chat : toIntl(chat);
     if (!(await mayUseChat(req, res, phone, to, true))) return;
+    const replyTo = await replyTarget(req, res, phone, to);
+    if (replyTo === null) return;
     const existed = await chatExists(phone, to);
     // Into the send queue: answered at once, sent in order from that WhatsApp (outbox.ts, 2026-12-07).
-    const queued = await queueText(phone, chat, text, { by: await senderOn(req, phone) });
+    const queued = await queueText(phone, chat, text, { by: await senderOn(req, phone), replyTo });
     await startedBy(req, phone, queued.chat, existed);
     sendSuccess(res, "Queued", { chat: queued.chat, queued: queued.id });
   } catch (err) { fail(res, next, err); }
@@ -542,9 +560,11 @@ router.post("/send-file", checkPermission("whatsapp", "create"), upload.single("
     if (!phone) return;
     const to = chat.includes("@") ? chat : toIntl(chat);
     if (!(await mayUseChat(req, res, phone, to, true))) return;
+    const replyTo = await replyTarget(req, res, phone, to);
+    if (replyTo === null) return;
     const existed = await chatExists(phone, to);
     const queued = await queueFile(phone, chat, file.buffer, file.mimetype || "application/octet-stream", file.originalname || "file", voice ? "" : caption, voice,
-      { by: await senderOn(req, phone) });
+      { by: await senderOn(req, phone), replyTo });
     await startedBy(req, phone, queued.chat, existed);
     sendSuccess(res, "Queued", { chat: queued.chat, queued: queued.id });
   } catch (err) { fail(res, next, err); }

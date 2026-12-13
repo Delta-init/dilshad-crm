@@ -272,6 +272,8 @@ function WhatsAppPage() {
   const [picking, setPicking] = useState<{ lead: WALeadOption; numbers: string[] } | null>(null);
   const [linking, setLinking] = useState(false);
   const [forwarding, setForwarding] = useState<WAMessage | null>(null);   // the message being forwarded
+  const [replying, setReplying] = useState<WAMessage | null>(null);   // the message being replied to (2026-12-13)
+  useEffect(() => { setReplying(null); }, [chatId]);   // another chat: not replying there
   // Messages on their way, shown at once (2026-10-29) — until the server has them, or marked if they didn't go.
   const [pending, setPending] = useState<(WAMessage & { chat: string })[]>([]);
   // Full screen: the chats and the chat fill the window — the browser's own full screen where it has one; Esc leaves.
@@ -355,9 +357,11 @@ function WhatsAppPage() {
       throw e;
     }
   };
-  const sendText = (text: string) => sendWithPending(text, () => send.text.mutateAsync({ chat: chat!.chat, text }));
+  // A reply goes as a quote of the message picked; the bar closes once it is sent (and stays if it wasn't).
+  const replyTo = replying && !replying.pending ? replying.id : undefined;
+  const sendText = (text: string) => sendWithPending(text, () => send.text.mutateAsync({ chat: chat!.chat, text, replyTo })).then(() => setReplying(null));
   const sendFile = (file: File, caption: string, voice = false) =>
-    sendWithPending(voice ? "🎤 Voice note" : caption || `📎 ${file.name || "File"}`, () => send.file.mutateAsync({ chat: chat!.chat, file, caption, voice }));
+    sendWithPending(voice ? "🎤 Voice note" : caption || `📎 ${file.name || "File"}`, () => send.file.mutateAsync({ chat: chat!.chat, file, caption, voice, replyTo })).then(() => setReplying(null));
   const makeLead = () => {
     if (!chat) return;
     createLead.mutate({ ownerId: viewing, chat: chat.chat }, {
@@ -584,6 +588,7 @@ function WhatsAppPage() {
                   <Thread messages={[...(thread?.messages ?? []), ...pending.filter((p) => p.chat === chat.chat
                     // Not twice: once the chat has it, the "Sending…" one goes.
                     && !(p.pending === "sending" && (thread?.messages ?? []).some((m) => m.direction === "out" && m.body === p.body && Date.parse(m.at) >= Date.parse(p.at) - 60_000)))]} className="min-h-0 flex-1" empty={canSend ? "Write the first message" : "No messages yet"}
+                    onReply={canSend ? setReplying : undefined}
                     onForward={st.me?.status === "connected" ? setForwarding : undefined}
                     onReact={canSend ? (m, emoji) => react.mutate({ messageId: m.id, emoji }, { onError: (e) => toast.error(errMsg(e, "Couldn't react")) }) : undefined}
                     onRetry={canSend ? (m) => outbox.retry.mutate(m.outboxId!, { onError: (e) => toast.error(errMsg(e, "Not sent")) }) : undefined}
@@ -599,7 +604,7 @@ function WhatsAppPage() {
                     </p>
                   )}
                   {canSend
-                    ? <Composer onSendText={sendText} onSendFile={sendFile}
+                    ? <Composer onSendText={sendText} onSendFile={sendFile} replying={replying} onCancelReply={() => setReplying(null)}
                         extra={<SavedMessagesButton chat={chat.chat} onSent={(c) => { if (c && c !== chatId) setChatId(c); }} />} />
                     : <p className="border-t bg-muted/50 p-3 text-center text-xs text-muted-foreground">{mine ? "Link your WhatsApp to reply" : asOther ? "Their WhatsApp isn't linked right now" : "Read only — they reply from their own WhatsApp"}</p>}
                 </>

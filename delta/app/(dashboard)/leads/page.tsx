@@ -56,6 +56,7 @@ import { TruncatedCell } from "@/components/leads/TruncatedCell";
 import { FollowupDetailsModal } from "@/components/leads/FollowupDetailsModal";
 import { MeetingScheduledModal } from "@/components/leads/MeetingScheduledModal";
 import { InlinePick, InlineText, InlineToggle } from "@/components/leads/InlineCell";
+import { lastOpenedLead, noteOpenedLead } from "@/lib/lastOpenedLead";
 import { ChangeFollowUpDate } from "@/components/leads/ChangeFollowUpDate";
 import { LeadWhatsAppCard } from "@/components/leads/LeadWhatsAppCard";
 
@@ -369,7 +370,7 @@ function LeadsPageContent() {
                 <motion.button
                   type="button"
                   whileTap={{ scale: 0.95 }}
-                  onClick={(e) => { e.stopPropagation(); setChatLead(lead); }}
+                  onClick={(e) => { e.stopPropagation(); openChat(lead); }}
                   title="Open their WhatsApp chat here"
                   className="inline-flex shrink-0 items-center gap-1 rounded-md border border-green-500/40 px-1.5 py-0.5 text-[11px] font-medium text-green-600 transition-colors hover:bg-green-500/10 dark:text-green-400"
                 >
@@ -625,6 +626,22 @@ function LeadsPageContent() {
   const { mutate: assignLeadTo } = useAssignLead();
   // The lead whose WhatsApp is open over the table (the user, 2026-12-13: the WhatsApp button opens our chat as a pop-up).
   const [chatLead, setChatLead] = useState<Lead | null>(null);
+  // Which lead you were on (2026-12-13, "that lead row needs a separate bg colour"): the one whose chat is open is green;
+  // the last one opened — its chat, or its page (it notes itself there) — stays marked when you come back, scrolled to.
+  const [lastOpened, setLastOpened] = useState("");
+  const scrolledTo = useRef("");
+  useEffect(() => { setLastOpened(lastOpenedLead()); }, []);
+  function openChat(lead: Lead) {
+    setChatLead(lead);
+    setLastOpened(lead._id);
+    scrolledTo.current = lead._id;   // it is on screen already
+    noteOpenedLead(lead._id);
+  }
+  function rowTone(id: string) {
+    if (chatLead?._id === id) return "bg-emerald-500/10 hover:bg-emerald-500/15 shadow-[inset_4px_0_0_0_#10b981]";
+    if (lastOpened === id) return "bg-primary/10 hover:bg-primary/15 shadow-[inset_4px_0_0_0_hsl(var(--primary))]";
+    return selectedIds.has(id) ? "bg-primary/5" : "";
+  }
 
   // Clear selection when page/filters change
   useEffect(() => { setSelectedIds(new Set()); }, [page, debouncedSearch, status, assignedTo, reporter, dateFrom, dateTo, courseId, teamId, source, demoScheduled, demoAttended, followupFrom, followupTo, splitFrom, splitTo]);
@@ -706,6 +723,12 @@ function LeadsPageContent() {
   }), [page, limit, debouncedSearch, status, assignedTo, reporter, courseId, teamId, source, lostReason, dateFrom, dateTo, demoScheduled, demoAttended, followupFrom, followupTo, splitFrom, splitTo, sortBy, sortOrder]);
 
   const { data, isLoading, isFetching } = useLeads(filters);
+  // Back from a lead's page: its row is scrolled to, once (the table's or the phone card's — whichever is showing).
+  useEffect(() => {
+    if (!lastOpened || scrolledTo.current === lastOpened || !data) return;
+    const el = Array.from(document.querySelectorAll<HTMLElement>(`[data-lead-row="${lastOpened}"]`)).find((x) => x.offsetParent !== null);
+    if (el) { scrolledTo.current = lastOpened; el.scrollIntoView({ block: "center" }); }
+  }, [data, lastOpened]);
   const { data: usersData } = useUsers({ status: "active", limit: "200" });
   const { data: teamsData } = useTeams({ status: "active", limit: 100 });
   // The team this person is on — readable by any role that sees leads, unlike the teams list.
@@ -1518,7 +1541,8 @@ function LeadsPageContent() {
                           animate={{ opacity: 1, y: 0 }}
                           exit={{ opacity: 0 }}
                           transition={{ delay: i * 0.025 }}
-                          className={`px-4 py-3 transition-colors ${selectedIds.has(lead._id) ? "bg-primary/5" : ""}`}
+                          data-lead-row={lead._id}
+                          className={`px-4 py-3 transition-colors ${rowTone(lead._id)}`}
                         >
                           <div className="flex items-start gap-3">
                             <Checkbox
@@ -1608,7 +1632,7 @@ function LeadsPageContent() {
                                 <motion.button
                                   type="button"
                                   whileTap={{ scale: 0.92 }}
-                                  onClick={(e) => { e.stopPropagation(); setChatLead(lead); }}
+                                  onClick={(e) => { e.stopPropagation(); openChat(lead); }}
                                   title="WhatsApp chat"
                                   aria-label={`WhatsApp chat with ${lead.name}`}
                                   className="inline-flex h-8 w-8 items-center justify-center rounded-md text-green-600 transition-colors hover:bg-green-500/10 dark:text-green-400"
@@ -1669,7 +1693,8 @@ function LeadsPageContent() {
                               animate={{ opacity: 1, x: 0 }}
                               exit={{ opacity: 0, x: 8 }}
                               transition={{ delay: i * 0.025 }}
-                              className={`group hover:bg-muted/20 transition-colors ${selectedIds.has(lead._id) ? "bg-primary/5" : ""}`}
+                              data-lead-row={lead._id}
+                              className={`group transition-colors ${rowTone(lead._id) || "hover:bg-muted/20"}`}
                             >
                               <td className="pl-4 pr-2 py-4">
                                 <Checkbox

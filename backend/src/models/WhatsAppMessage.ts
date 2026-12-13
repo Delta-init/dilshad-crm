@@ -33,6 +33,11 @@ export interface IWhatsAppMessage {
   /** Sent by a person from another chat's message (Forward, 2026-10-28). */
   forwarded?: boolean;
   /**
+   * A reply to an earlier message (2026-12-13, "reply option"): which one, by WhatsApp's id for it, what it said, and
+   * whether it was ours — ours sent as a quote from the CRM, or theirs (or ours from the phone) quoting one on WhatsApp.
+   */
+  quote?: { id: string; body: string; fromMe: boolean } | null;
+  /**
    * Sent by a person from the saved messages — which one (the first reply's part, a follow-up step, or one of the team's
    * saved messages: "library", its title — 2026-11-08). Not automatic.
    */
@@ -90,6 +95,7 @@ const whatsAppMessageSchema = new Schema<IWhatsAppMessage>(
       }, { _id: false }),
       default: null,
     },
+    quote: { type: new Schema({ id: String, body: String, fromMe: Boolean }, { _id: false }), default: null },
     auto: {
       type: new Schema({
         // "keyword": a reply to a keyword in their message (2026-11-08) — like the first reply, an anchor, not a step.

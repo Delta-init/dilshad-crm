@@ -67,6 +67,7 @@ import { LEAD_STATUSES, STATUS_META } from "@/lib/statusConfig";
 import { CreateStudentModal } from "@/components/students/CreateStudentModal";
 import { ChangeCourseDialog, CourseChangeBanner, useMayChangeCourse } from "@/components/students/CourseChangeDialog";
 import { useStudentByLeadId } from "@/hooks/useStudents";
+import { noteOpenedLead } from "@/lib/lastOpenedLead";
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -488,6 +489,8 @@ export default function LeadDetailPage() {
     }
   }
   const leadId = params.leadId as string;
+  // Noted for the Leads list: this row is marked there when you go back (2026-12-13).
+  useEffect(() => { if (leadId) noteOpenedLead(leadId); }, [leadId]);
   // For the count of calls logged by hand (the Calls panel reads the same, so it is fetched once).
   const { data: leadCalls } = useLeadCallLog(leadId);
   const { user: authUser, hasPermission } = useAuthStore();
