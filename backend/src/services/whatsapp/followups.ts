@@ -12,7 +12,7 @@ import { getAppSettings, isWithinWorkingHours } from "../settingsService.js";
 import { isStudentKey, studentKeys } from "./chatExtras.js";
 import { phoneKeys } from "./leads.js";
 import { anyAudience, audienceOf, countryOfChat, fits, type Audience, type Country } from "./audience.js";
-import { connectedOwnerIds, contactNames, isAudioOnlyMp4, isConnected, leadsByKey, mediaPath, sendFile, sendText, whatsappEnabled, WhatsAppError, type Owner } from "./service.js";
+import { connectedOwnerIds, contactNames, isAudioOnlyMp4, isConnected, leadsByKey, mediaPath, sendFile, sendText, toIntl, whatsappEnabled, WhatsAppError, type Owner } from "./service.js";
 
 /* ────────────────────────────────────────────────────────────────────────────
    Automatic WhatsApp follow-ups (the user, 2026-10-27: "this type of follow-up
@@ -86,7 +86,7 @@ export type KeywordRule = { id: string; keywords: string[]; reply: string; onceD
 export type StatusRule = { id: string; keywords: string[]; status: string; lostReason: string };
 const NOTHING = (team: string): TeamWa => ({
   team, enabled: false, startedAt: null, dailyLimit: DEFAULT_DAILY_LIMIT, steps: DEFAULT_STEPS,
-  firstReply: { enabled: false, startedAt: null, items: [], skipWords: [] }, savedGroups: [], keywordReplies: { enabled: false, startedAt: null, rules: [] },
+  firstReply: { enabled: false, startedAt: null, items: [], skipWords: [], toNewLeads: false, toNewLeadsAt: null }, savedGroups: [], keywordReplies: { enabled: false, startedAt: null, rules: [] },
   statusRules: { enabled: false, startedAt: null, rules: [] },
   updatedByName: "", updatedAt: null, saved: false, audiences: true,
 });
@@ -122,6 +122,8 @@ export async function allTeamWa(fresh = false): Promise<Map<string, TeamWa>> {
       startedAt: d.firstReply?.startedAt ?? null,
       items: (d.firstReply?.items ?? []).map((i) => ({ text: i.text ?? "", file: realFile(i.file ?? null), voice: i.voice === true, to: audienceOf(i.to) })),
       skipWords: d.firstReply?.skipWords ?? [],
+      toNewLeads: d.firstReply?.toNewLeads === true,
+      toNewLeadsAt: d.firstReply?.toNewLeadsAt ?? null,
     },
     savedGroups: (d.savedGroups ?? []).map((g) => ({
       id: String(g._id), name: g.name,
@@ -196,7 +198,12 @@ function parseFirstReply(fr: Record<string, unknown>, before: FirstReply): First
   });
   const on = fr.enabled === true;
   if (on && !items.length) throw new FollowupError("Add what the first reply sends, or switch it off");
-  return { enabled: on, items, startedAt: on && !before.enabled ? new Date() : on ? before.startedAt : null, skipWords: parseSkipWords(fr.skipWords, before.skipWords ?? []) };
+  // To new leads who never wrote too (2026-12-13): not sent at all — a screen from before there was a switch — keeps it.
+  const toNew = on && (fr.toNewLeads === undefined ? before.toNewLeads === true : fr.toNewLeads === true);
+  return {
+    enabled: on, items, startedAt: on && !before.enabled ? new Date() : on ? before.startedAt : null, skipWords: parseSkipWords(fr.skipWords, before.skipWords ?? []),
+    toNewLeads: toNew, toNewLeadsAt: toNew ? (before.toNewLeads && before.toNewLeadsAt ? before.toNewLeadsAt : new Date()) : null,
+  };
 }
 
 /**
@@ -368,11 +375,12 @@ export async function saveTeamWa(teamId: string, input: Record<string, unknown>,
 
 /* ── One chat's chain, read from its messages ───────────────────────────── */
 
-type Msg = { _id: Types.ObjectId; direction: "in" | "out"; at: Date; chat: string; auto?: { kind?: string; step: number } | null; history?: boolean };
+type Msg = { _id: Types.ObjectId; direction: "in" | "out"; at: Date; chat: string; auto?: { kind?: string; step: number; cold?: boolean } | null; history?: boolean };
 
 export type ChainState =
   | { state: "replied" }                        // their message is the last: nothing to follow up
   | { state: "before" }                         // a person last wrote before follow-ups were switched on
+  | { state: "cold" }                           // only our first reply to a new lead who never wrote (2026-12-13): none
   | { state: "stopped"; byName: string }
   | { state: "done"; sent: number }             // every step sent
   | { state: "waiting"; step: number; of: number; dueAt: Date; chat: string };
@@ -392,6 +400,9 @@ export function chainOf(newestFirst: Msg[], settings: Pick<TeamWa, "startedAt" |
     break;
   }
   if (!anchor) return null;   // only automatic messages kept (an older chat cut off): leave it be
+  // The first reply sent to a new lead who had never written (2026-12-13): no follow-ups after it — they start again
+  // as usual once a person writes to them.
+  if (anchor.auto?.kind === "first_reply" && anchor.auto.cold) return { state: "cold" };
   // A past chat brought in at linking never starts one.
   if (!settings.startedAt || anchor.at < settings.startedAt || anchor.history) return { state: "before" };
   if (stopped.at && stopped.at >= anchor.at) return { state: "stopped", byName: stopped.byName };
@@ -593,6 +604,62 @@ const FIRST_REPLY_WAIT_LINK_MS = 30 * MIN;
 const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
 let firstRunning = false;
 
+/* ── The first reply to new leads who never wrote (2026-12-13) ──────────────
+   For a team with "also to new leads" on: a lead from a sheet, a form or by hand, assigned to someone of that team,
+   who has no chat with their WhatsApp gets the team's first reply from it — noted here as a first contact of kind
+   "new_lead", then sent by runFirstReplies like any other. Not bulk uploads or old-leads imports, not a lead handed
+   over or moved from another CRM, never twice to one number; between 21:00 and 09:00 Dubai it waits for 09:00. */
+const NEW_LEAD_LOOK_BACK_MS = 12 * 60 * MIN;
+const DUBAI_MS = 4 * 60 * MIN;
+const NEW_LEAD_HOURS = { from: 9, to: 21 };
+/** Midnight of `now`'s Dubai day. */
+export const dubaiDayStart = (now: Date) => new Date(Math.floor((now.getTime() + DUBAI_MS) / (24 * 60 * MIN)) * 24 * 60 * MIN - DUBAI_MS);
+/** `now` if it is within 09:00–21:00 Dubai, else the next 09:00. */
+export function newLeadSendAt(now: Date): Date {
+  const hour = new Date(now.getTime() + DUBAI_MS).getUTCHours();
+  if (hour >= NEW_LEAD_HOURS.from && hour < NEW_LEAD_HOURS.to) return now;
+  const nine = new Date(dubaiDayStart(now).getTime() + NEW_LEAD_HOURS.from * 60 * MIN);
+  return hour < NEW_LEAD_HOURS.from ? nine : new Date(nine.getTime() + 24 * 60 * MIN);
+}
+
+export async function noteNewLeadFirstReplies(now = new Date()): Promise<{ noted: number }> {
+  const teams = [...(await allTeamWa()).values()].filter((t) => t.firstReply.enabled && t.firstReply.toNewLeads && t.firstReply.items.length && t.firstReply.toNewLeadsAt);
+  if (!teams.length) return { noted: 0 };
+  const earliest = new Date(Math.max(now.getTime() - NEW_LEAD_LOOK_BACK_MS, Math.min(...teams.map((t) => t.firstReply.toNewLeadsAt!.getTime()))));
+  const leads = await Lead.find({
+    createdAt: { $gte: earliest },
+    assignedTo: { $ne: null },
+    phone: { $nin: [null, ""] },
+    status: { $nin: [...ENDED] },
+    // createdAt is reset when a lead is handed over (it keeps the first one here); moved from another CRM.
+    originalCreatedAt: { $in: [null] },
+    movedFrom: { $in: [null] },
+    "activityLogs.0.description": { $not: /bulk upload|legacy sheet/i },
+  }).select("phone assignedTo createdAt").limit(500).lean<{ _id: Types.ObjectId; phone?: string; assignedTo: Types.ObjectId; createdAt: Date }[]>();
+  if (!leads.length) return { noted: 0 };
+  const col = WhatsAppMessage.db.collection(FIRST);
+  let noted = 0;
+  for (const l of leads) {
+    const owner = String(l.assignedTo);
+    const s = await teamWaOfPerson(owner);
+    const fr = s?.firstReply;
+    if (!fr?.enabled || !fr.toNewLeads || !fr.toNewLeadsAt || l.createdAt < fr.toNewLeadsAt) continue;
+    const key = phoneKeys(l.phone)[0];
+    const chat = toIntl(l.phone);
+    if (!key || chat.length < 9) continue;
+    // Never twice to one number, and not to someone already in a chat with this WhatsApp (they wrote, or were written to).
+    if (await col.findOne({ $or: [{ _id: `${owner}|${key}` as never }, { key, kind: "new_lead" }] }, { projection: { _id: 1 } })) continue;
+    if (await WhatsAppMessage.exists({ owner: l.assignedTo, key })) continue;
+    if (await isStudentKey(key)) continue;
+    const at = newLeadSendAt(now);
+    const r = await col.insertOne({
+      _id: `${owner}|${key}` as never, owner: l.assignedTo, key, chat, at, status: "waiting", kind: "new_lead", lead: l._id, since: l.createdAt, createdAt: at,
+    }).catch(() => null);   // noted already
+    if (r) noted++;
+  }
+  return { noted };
+}
+
 /** A first message noted more than this after it was sent is a catch-up, not someone writing in now. */
 const FIRST_REPLY_CATCH_UP_MS = 5 * MIN;
 
@@ -625,7 +692,7 @@ export async function runFirstReplies(now = new Date(), gapMs = () => 3000 + Mat
 
     cache = null;   // the teams' settings read fresh, once a run
     const due = (await col.find({ status: "waiting", owner: { $in: linked }, at: { $lte: new Date(now.getTime() - FIRST_REPLY_AFTER_MS) } }).sort({ at: 1 }).limit(200).toArray()) as unknown as
-      { _id: string; owner: Types.ObjectId; key: string; chat: string; at: Date; createdAt?: Date }[];
+      { _id: string; owner: Types.ObjectId; key: string; chat: string; at: Date; createdAt?: Date; kind?: string; since?: Date }[];
 
     const one = async (d: (typeof due)[number]) => {
       const close = async (status: string) => { await col.updateOne({ _id: d._id as never }, { $set: { status, decidedAt: now } }); skipped++; };
@@ -637,13 +704,19 @@ export async function runFirstReplies(now = new Date(), gapMs = () => 3000 + Mat
       const fr = mine.firstReply;
       // Before it was switched on — by when it reached the CRM (WhatsApp's own times are whole seconds).
       if (!fr.enabled || !fr.items.length || !fr.startedAt || (d.createdAt ?? d.at) < fr.startedAt) { await close("off"); return; }
+      // A new lead who never wrote (2026-12-13): only while the team still has that on; "answered" counts from the lead
+      // coming in — their salesperson wrote first — and the team's daily limit is kept.
+      const newLead = d.kind === "new_lead";
+      if (newLead && !fr.toNewLeads) { await close("off"); return; }
+      const from = newLead && d.since ? d.since : d.at;
       // Answered — not counting the phone's own instant automatic answer.
-      const answered = await WhatsAppMessage.countDocuments({ owner: d.owner, key: d.key, direction: "out", at: { $gte: d.at }, ...notInstantPhone(d.at) });
+      const answered = await WhatsAppMessage.countDocuments({ owner: d.owner, key: d.key, direction: "out", at: { $gte: from }, ...notInstantPhone(from) });
       if (answered) { await close("answered"); return; }
+      if (newLead && await col.countDocuments({ owner: d.owner, kind: "new_lead", status: "sent", sentAt: { $gte: dubaiDayStart(now) } }) >= mine.dailyLimit) { await close("daily_limit"); return; }
       // One of the team's skip words in what they have written so far (2026-11-27): no first reply for this chat, ever —
       // closed like the others, so it is not looked at again, with the word that stopped it.
       if (fr.skipWords?.length) {
-        const wrote = await WhatsAppMessage.find({ owner: d.owner, key: d.key, direction: "in", at: { $gte: d.at } }).sort({ at: 1 }).limit(20).select("body").lean<{ body?: string }[]>();
+        const wrote = await WhatsAppMessage.find({ owner: d.owner, key: d.key, direction: "in", at: { $gte: from } }).sort({ at: 1 }).limit(20).select("body").lean<{ body?: string }[]>();
         const word = skipWordIn(wrote.map((m) => m.body ?? ""), fr.skipWords);
         if (word) { await col.updateOne({ _id: d._id as never }, { $set: { status: "skip_word", skipWord: word, decidedAt: now } }); skipped++; return; }
       }
@@ -670,7 +743,7 @@ export async function runFirstReplies(now = new Date(), gapMs = () => 3000 + Mat
       try {
         for (const [i, item] of items.entries()) {
           if (i > 0) await sleep(gapMs());
-          const auto = { kind: "first_reply" as const, step: i + 1, of: items.length };
+          const auto = { kind: "first_reply" as const, step: i + 1, of: items.length, ...(newLead ? { cold: true } : {}) };
           const text = fillText(item.text, theirName, ownerDoc?.name);
           if (item.file && existsSync(mediaPath(item.file.file))) {
             const buffer = await readFile(mediaPath(item.file.file));
@@ -684,9 +757,12 @@ export async function runFirstReplies(now = new Date(), gapMs = () => 3000 + Mat
         }
         await col.updateOne({ _id: d._id as never }, { $set: { status: "sent", parts, sentAt: new Date() } });
         sent++;
-        if (lead) await Lead.updateOne({ _id: lead }, { $push: { activityLogs: { action: "whatsapp_followup", description: `WhatsApp first reply sent automatically from ${ownerDoc?.name ?? "their"} WhatsApp (${parts} part${parts === 1 ? "" : "s"})`, createdAt: new Date() } } });
+        if (lead) await Lead.updateOne({ _id: lead }, { $push: { activityLogs: { action: "whatsapp_followup", description: `WhatsApp first reply sent automatically from ${ownerDoc?.name ?? "their"} WhatsApp (${parts} part${parts === 1 ? "" : "s"})${newLead ? " — a new lead who had not messaged" : ""}`, createdAt: new Date() } } });
       } catch (err) {
-        await col.updateOne({ _id: d._id as never }, { $set: { status: "failed", parts, error: err instanceof Error ? err.message : String(err) } });
+        const why = err instanceof Error ? err.message : String(err);
+        // Their number isn't on WhatsApp — found on the first part, so nothing went (2026-12-13).
+        const notOn = parts === 0 && /is not on WhatsApp/i.test(why);
+        await col.updateOne({ _id: d._id as never }, { $set: { status: notOn ? "not_on_whatsapp" : "failed", parts, error: why } });
         console.warn(`[whatsapp first reply] to ${d.chat} stopped after ${parts} part(s)`, err instanceof Error ? err.message : err);
       }
     };
@@ -720,6 +796,7 @@ export function startWhatsAppFollowups(): void {
   setInterval(() => void tick(), MIN);
   // The first reply, every 15 seconds — it is meant to come a minute after their message.
   const first = async () => {
+    await noteNewLeadFirstReplies().catch((err) => console.error("[whatsapp first reply] new leads not looked at", err));
     const r = await runFirstReplies().catch((err) => { console.error("[whatsapp first reply] not run", err); return { sent: 0, skipped: 0 }; });
     if (r.sent) console.log(`[whatsapp first reply] ${r.sent} sent`);
   };

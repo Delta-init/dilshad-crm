@@ -46,7 +46,7 @@ export interface IWhatsAppFollowupSettings {
    * `skipWords` (2026-11-27, a team's only): words or phrases that stop it — a first message with one of them gets no
    * first reply at all.
    */
-  firstReply: { enabled: boolean; startedAt: Date | null; items: IFirstReplyItem[]; skipWords?: string[] };
+  firstReply: { enabled: boolean; startedAt: Date | null; items: IFirstReplyItem[]; skipWords?: string[]; toNewLeads?: boolean; toNewLeadsAt?: Date | null };
   /**
    * A team's own messages (2026-11-03: "different ads per team"): its own follow-up steps and first reply, with the first
    * reply's own switch. A team not here uses the ones above (the "Default").

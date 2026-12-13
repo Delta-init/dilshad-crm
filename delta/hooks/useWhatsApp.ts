@@ -84,7 +84,7 @@ export interface WAStatusAnswer {
 /** Where a lead's automatic follow-ups stand (api services/whatsapp/followups.ts). */
 export interface WAFollowup {
   on: boolean;
-  state: "off" | "ended" | "status" | "student" | "no_chat" | "replied" | "before" | "stopped" | "done" | "waiting";
+  state: "off" | "ended" | "status" | "student" | "no_chat" | "replied" | "before" | "cold" | "stopped" | "done" | "waiting";
   step?: number; of?: number; nextAt?: string; sent?: number; byName?: string; ownerName?: string; linked?: boolean;
 }
 /** `url`: to look at or listen to it (Settings only, a short-lived link). */
@@ -107,7 +107,7 @@ export interface WATeamSettings {
   audiences?: boolean;
   enabled: boolean; startedAt: string | null; dailyLimit: number; steps: WAFollowupStep[];
   /** `skipWords`: a first message with one of these words or phrases gets no first reply (absent from an older server). */
-  firstReply: { enabled: boolean; startedAt: string | null; items: WAFirstReplyItem[]; skipWords?: string[] };
+  firstReply: { enabled: boolean; startedAt: string | null; items: WAFirstReplyItem[]; skipWords?: string[]; toNewLeads?: boolean; toNewLeadsAt?: string | null };
   /** The team's saved messages, in groups — sent by hand from a chat. */
   savedGroups: WASavedGroup[];
   /** Keyword replies (2026-11-08): a message with one of a rule's words gets its saved message a minute on. */
@@ -400,7 +400,7 @@ export function useTeamWhatsApp(teamId: string) {
 export function useSaveTeamWhatsApp() {
   const refresh = useRefresh();
   return useMutation({
-    mutationFn: async (v: { teamId: string; enabled: boolean; dailyLimit: number; steps: WAFollowupStep[]; firstReply: { enabled: boolean; items: WAFirstReplyItem[]; skipWords?: string[] }; savedGroups: WASavedGroup[];
+    mutationFn: async (v: { teamId: string; enabled: boolean; dailyLimit: number; steps: WAFollowupStep[]; firstReply: { enabled: boolean; items: WAFirstReplyItem[]; skipWords?: string[]; toNewLeads?: boolean }; savedGroups: WASavedGroup[];
       keywordReplies: { enabled: boolean; rules: WAKeywordRule[] }; statusRules?: { enabled: boolean; rules: WAStatusRule[] }; audiences?: boolean }) =>
       data<WATeamSettings>(await api.put(`/whatsapp/followups/team/${v.teamId}`, {
         enabled: v.enabled, dailyLimit: v.dailyLimit, steps: v.steps, firstReply: v.firstReply, savedGroups: v.savedGroups, keywordReplies: v.keywordReplies,

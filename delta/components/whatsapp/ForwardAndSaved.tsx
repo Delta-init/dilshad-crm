@@ -132,7 +132,11 @@ function FileIcon({ m }: { m: WASavedMessage }) {
  * it is sent to this chat now with {name} filled in. A person's message: the automatic follow-ups carry on as if it was
  * typed. A search box finds one by its title or words.
  */
-export function SavedMessagesButton({ chat, disabled = false, onSent }: { chat: string; disabled?: boolean; onSent?: (chat: string) => void }) {
+/**
+ * `inDialog` (2026-12-13): opened from a chat in a pop-up or drawer, which keeps clicks and scrolling to itself — the list
+ * is then its own modal layer, or none of its messages could be picked ("the saved messages message is not clickable").
+ */
+export function SavedMessagesButton({ chat, disabled = false, onSent, inDialog = false }: { chat: string; disabled?: boolean; onSent?: (chat: string) => void; inDialog?: boolean }) {
   const [open, setOpen] = useState(false);
   // For this chat: only the messages for its number's country (2026-12-09).
   const { data: list, isLoading } = useWhatsAppSavedMessages(open, chat);
@@ -176,7 +180,7 @@ export function SavedMessagesButton({ chat, disabled = false, onSent }: { chat: 
   );
   const heading = (text: string) => <p className="sticky top-0 z-10 border-b bg-muted px-3 py-1.5 text-[11px] font-bold uppercase tracking-wide text-muted-foreground">{text}</p>;
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover open={open} onOpenChange={setOpen} modal={inDialog}>
       <PopoverTrigger asChild>
         <Button type="button" variant="ghost" size="icon" className="h-9 w-9 shrink-0" disabled={disabled} aria-label="Saved messages" title="Send a saved message (first reply or a follow-up)">
           <BookmarkCheck className="h-4 w-4" />

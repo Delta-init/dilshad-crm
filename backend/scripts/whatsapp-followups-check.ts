@@ -32,6 +32,9 @@
  *     why; a Follow-up lead gets them.
  *   - Case 17: the phone's own instant answer (2026-11-19 — a click-to-WhatsApp ad's answer to the question tapped) is
  *     not a person answering: the first reply still goes; the phone answering 30 seconds on still stops it.
+ *   - Case 18: the first reply to new leads who never wrote (2026-12-13) — on per team; only new leads that came in
+ *     since, not uploads/imports/handed-over/moved/written-to/other teams'/closed; once per number; 09:00–21:00 Dubai;
+ *     a number not on WhatsApp marked; no follow-ups after it; switched off lets a waiting one go.
  *   - Case 8: the first reply — to someone's first message, a minute on: voice note, audio, link, brochure in order;
  *     not when a person answered, not off a team switched on, not twice; the follow-ups count from it.
  *
@@ -723,6 +726,85 @@ try {
   const fr17 = await F.runFirstReplies(new Date(Date.now() + 61_000), () => 0);
   check("the ad's answer from the phone a second later: the first reply still goes", (await firsts().findOne({ key: "559000001" }))?.status === "sent", j({ fr17, s: await firsts().findOne({ key: "559000001" }) }));
   check("…a reply from the phone 30 seconds later (a person): no first reply", (await firsts().findOne({ key: "559000002" }))?.status === "answered", j(await firsts().findOne({ key: "559000002" })));
+  section("Case 18 — the first reply to new leads who never wrote (2026-12-13)");
+  link("Sally"); link("Sam");
+  const day0 = F.dubaiDayStart(new Date()).getTime();
+  const noon = new Date(day0 + D + 12 * H), night = new Date(day0 + D + 23 * H), nine = new Date(day0 + 2 * D + 9 * H);
+  check("09:00–21:00 Dubai goes now; 23:00 waits for 09:00 next day; 06:00 for 09:00 that day",
+    F.newLeadSendAt(noon).getTime() === noon.getTime() && F.newLeadSendAt(night).getTime() === nine.getTime() && F.newLeadSendAt(new Date(day0 + D + 6 * H)).getTime() === day0 + D + 9 * H);
+  r = await call("GET", `/whatsapp/followups/team/${titans}`, "Root");
+  const fr18 = r.body.data.firstReply;
+  r = await call("PUT", `/whatsapp/followups/team/${titans}`, "Root", { enabled: true, dailyLimit: 60, steps, firstReply: { enabled: true, items: fr18.items, toNewLeads: true } });
+  check("switched on for Titans, stamped", r.status === 200 && r.body.data.firstReply.toNewLeads === true && !!r.body.data.firstReply.toNewLeadsAt, j(r.body.data?.firstReply));
+  r = await call("PUT", `/whatsapp/followups/team/${titans}`, "Root", { enabled: true, dailyLimit: 60, steps, firstReply: { enabled: true, items: fr18.items } });
+  check("a save from a screen without the switch keeps it on", r.body.data?.firstReply?.toNewLeads === true, j(r.body.data?.firstReply));
+  await db.collection("whatsapp_team_settings").updateOne({ team: titans }, { $set: { "firstReply.toNewLeadsAt": new Date(noon.getTime() - H) } });
+  await F.allTeamWa(true);
+  const newLead = async (name: string, phone: string, owner: string, createdAt: Date, extra: Record<string, unknown> = {}) => {
+    const id = new Types.ObjectId();
+    await db.collection("leads").insertOne({ _id: id, name, phone, assignedTo: P(owner), team: titans, reporter: P(owner), status: "assigned",
+      activityLogs: [{ action: "lead_created", description: "Lead was created" }], createdAt, updatedAt: createdAt, ...extra });
+    wa.forgetLeads();
+    return id;
+  };
+  const firsts18 = () => db.collection("whatsapp_first_contacts");
+  const nina = await newLead("Nina New", "+971 55 920 0001", "Sally", new Date(noon.getTime() - 5 * 60_000));
+  await newLead("Before Bea", "+971 55 920 0002", "Sally", new Date(noon.getTime() - 2 * H));
+  await newLead("Upload Uma", "+971 55 920 0003", "Sally", new Date(noon.getTime() - 5 * 60_000), { activityLogs: [{ action: "lead_created", description: "Lead was created via bulk upload" }] });
+  await newLead("Legacy Lia", "+971 55 920 0004", "Sally", new Date(noon.getTime() - 5 * 60_000), { activityLogs: [{ action: "lead_created", description: "Lead imported from legacy sheet (Meta)" }] });
+  await newLead("Handed Hana", "+971 55 920 0005", "Sally", new Date(noon.getTime() - 5 * 60_000), { originalCreatedAt: new Date(noon.getTime() - 20 * D) });
+  await newLead("Moved Mo", "+971 55 920 0006", "Sally", new Date(noon.getTime() - 5 * 60_000), { movedFrom: { crm: "sales", leadId: "x", at: new Date() } });
+  await newLead("Written Wes", "+971 55 920 0007", "Sally", new Date(noon.getTime() - 5 * 60_000));
+  await msg("Sally", "971559200007", "out", new Date(noon.getTime() - 60_000));
+  await newLead("Omar Owns", "+971 55 920 0008", "Omar", new Date(noon.getTime() - 5 * 60_000));
+  await newLead("Nowhere Nell", "+971 55 920 0000", "Sally", new Date(noon.getTime() - 5 * 60_000));
+  await newLead("Quick Quinn", "+971 55 920 0009", "Sally", new Date(noon.getTime() - 5 * 60_000));
+  await newLead("Closed Cleo", "+971 55 920 0010", "Sally", new Date(noon.getTime() - 5 * 60_000), { status: "closed" });
+  const noted = await F.noteNewLeadFirstReplies(noon);
+  const keys = (await firsts18().find({ kind: "new_lead" }).toArray()).map((d: any) => d.key).sort();
+  check("noted: the new lead, the one not on WhatsApp, the quick one — not before it was on, an upload, an old-leads import, a handed-over or moved lead, one written to already, another team's, a closed one",
+    noted.noted === 3 && keys.join() === "559200000,559200001,559200009", j({ noted, keys }));
+  check("…waiting, from the lead's salesperson's WhatsApp, to its number", (await firsts18().findOne({ key: "559200001" }) as any)?.status === "waiting"
+    && String((await firsts18().findOne({ key: "559200001" }) as any)?.owner) === String(P("Sally")) && (await firsts18().findOne({ key: "559200001" }) as any)?.chat === "971559200001");
+  check("noting again: nothing new", (await F.noteNewLeadFirstReplies(new Date(noon.getTime() + 20_000))).noted === 0);
+  await msg("Sally", "971559200009", "out", new Date(noon.getTime() + 30_000));   // Sally wrote to Quinn herself
+  const sally18 = outbox.Sally!.length;
+  const sent18 = await F.runFirstReplies(new Date(noon.getTime() + 61_000), () => 0);
+  const out18 = outbox.Sally!.slice(sally18);
+  check("a minute on: Nina gets the whole first reply, in order", (await firsts18().findOne({ key: "559200001" }) as any)?.status === "sent"
+    && out18.filter((x) => x.jid.startsWith("971559200001")).length === fr18.items.length, j({ sent18, jids: out18.map((x) => x.jid) }));
+  check("…its parts marked as a first reply to a new lead (cold)", (await db.collection("whatsapp_messages").countDocuments({ owner: P("Sally"), key: "559200001", "auto.kind": "first_reply", "auto.cold": true })) === fr18.items.length);
+  check("…logged on the lead", ((await db.collection("leads").findOne({ _id: nina })) as any)?.activityLogs?.some((a: any) => /new lead who had not messaged/.test(a.description)));
+  check("Sally wrote to Quinn first: none", (await firsts18().findOne({ key: "559200009" }) as any)?.status === "answered");
+  check("a number not on WhatsApp: nothing sent, marked so", (await firsts18().findOne({ key: "559200000" }) as any)?.status === "not_on_whatsapp"
+    && !outbox.Sally!.slice(sally18).some((x) => x.jid.startsWith("971559200000")), j(await firsts18().findOne({ key: "559200000" })));
+  // Nina handed to Sam: never a second time
+  await db.collection("leads").updateOne({ _id: nina }, { $set: { assignedTo: P("Sam") } });
+  wa.forgetLeads();
+  check("handed to Sam later: no second first reply", (await F.noteNewLeadFirstReplies(new Date(noon.getTime() + 2 * 60_000))).noted === 0);
+  await db.collection("leads").updateOne({ _id: nina }, { $set: { assignedTo: P("Sally") } });
+  wa.forgetLeads();
+  const fuNina = await run(work(noon.getTime() + 5 * H));
+  check("she stays quiet: no follow-up counts from that first reply", (await db.collection("whatsapp_messages").countDocuments({ owner: P("Sally"), key: "559200001", "auto.kind": "followup" })) === 0, j(fuNina));
+  const card18 = await call("GET", `/whatsapp/lead/${nina}`, "Sally");
+  check("…her lead card says why", card18.body.data?.followup?.state === "cold", j(card18.body.data?.followup));
+  // At night: waits for 09:00
+  await newLead("Night Nora", "+971 55 920 0011", "Sally", new Date(night.getTime() - 60_000));
+  await F.noteNewLeadFirstReplies(night);
+  const nora = await firsts18().findOne({ key: "559200011" }) as any;
+  check("a lead at 23:00: noted for 09:00", nora?.status === "waiting" && new Date(nora.at).getTime() === nine.getTime(), j(nora));
+  await F.runFirstReplies(new Date(night.getTime() + 61_000), () => 0);
+  check("…nothing in the night", (await firsts18().findOne({ key: "559200011" }) as any)?.status === "waiting");
+  await F.runFirstReplies(new Date(nine.getTime() + 61_000), () => 0);
+  check("…sent just after 09:00", (await firsts18().findOne({ key: "559200011" }) as any)?.status === "sent");
+  // Switched off: one waiting is let go
+  await newLead("Late Lou", "+971 55 920 0012", "Sally", new Date(noon.getTime() + 3 * 60_000));
+  await F.noteNewLeadFirstReplies(new Date(noon.getTime() + 4 * 60_000));
+  r = await call("PUT", `/whatsapp/followups/team/${titans}`, "Root", { enabled: true, dailyLimit: 60, steps, firstReply: { enabled: true, items: fr18.items, toNewLeads: false } });
+  check("switched off", r.body.data?.firstReply?.toNewLeads === false && !r.body.data.firstReply.toNewLeadsAt, j(r.body.data?.firstReply));
+  await F.runFirstReplies(new Date(noon.getTime() + 6 * 60_000), () => 0);
+  check("…the one waiting is not sent", (await firsts18().findOne({ key: "559200012" }) as any)?.status === "off", j(await firsts18().findOne({ key: "559200012" })));
+  check("…and no new ones are noted", (await F.noteNewLeadFirstReplies(new Date(noon.getTime() + 7 * 60_000))).noted === 0);
 } finally {
   server.close();
   await mongoose.disconnect();

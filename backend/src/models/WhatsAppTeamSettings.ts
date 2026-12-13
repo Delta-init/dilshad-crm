@@ -26,7 +26,12 @@ export interface IWhatsAppTeamSettings {
   dailyLimit: number;
   steps: IFollowupStep[];
   /** `skipWords` (2026-11-27): a first message with one of these words or phrases gets no first reply. */
-  firstReply: { enabled: boolean; startedAt: Date | null; items: IFirstReplyItem[]; skipWords?: string[] };
+  /**
+   * `toNewLeads` (2026-12-13, "for AI Academy when leads are created it will send their first reply … even if the lead
+   * has not messaged us"): also to a new lead from a sheet or form who never wrote, from their salesperson's WhatsApp —
+   * once per number, 09:00–21:00 Dubai, and no follow-ups after it. `toNewLeadsAt`: when it was switched on.
+   */
+  firstReply: { enabled: boolean; startedAt: Date | null; items: IFirstReplyItem[]; skipWords?: string[]; toNewLeads?: boolean; toNewLeadsAt?: Date | null };
   /**
    * The team's saved messages, in groups (2026-11-08: "message can save also here … group as like"): anyone in the team
    * sends one — or a whole group, in order — from a chat at any time. Each a title, words and/or a file.
@@ -81,6 +86,8 @@ const settingsSchema = new Schema<IWhatsAppTeamSettings>(
         default: [],
       },
       skipWords: { type: [String], default: [] },
+      toNewLeads: { type: Boolean, default: false },
+      toNewLeadsAt: { type: Date, default: null },
     },
     savedGroups: {
       type: [new Schema<ISavedGroup>({

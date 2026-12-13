@@ -28,7 +28,8 @@ export interface IWhatsAppMessage {
   read: boolean;
   media: { type: string; mime: string; fileName: string; file: string; size: number } | null;
   /** Sent by the CRM on its own — an automatic follow-up, which step (services/whatsapp/followups.ts). Null: by a person. */
-  auto?: { kind: "followup" | "first_reply" | "keyword"; step: number; of: number } | null;
+  /** `cold` (2026-12-13): a first reply to a new lead who had not written — no follow-ups count from it. */
+  auto?: { kind: "followup" | "first_reply" | "keyword"; step: number; of: number; cold?: boolean } | null;
   /** Sent by a person from another chat's message (Forward, 2026-10-28). */
   forwarded?: boolean;
   /**
@@ -95,6 +96,7 @@ const whatsAppMessageSchema = new Schema<IWhatsAppMessage>(
         kind: { type: String, enum: ["followup", "first_reply", "keyword"], required: true },
         step: { type: Number, required: true },
         of: { type: Number, required: true },
+        cold: { type: Boolean, default: undefined },
       }, { _id: false }),
       default: null,
     },

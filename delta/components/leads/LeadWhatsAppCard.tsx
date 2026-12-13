@@ -26,6 +26,7 @@ function FollowupLine({ leadId, f }: { leadId: string; f?: WAFollowup }) {
     no_chat: "Starts once their salesperson messages them on WhatsApp",
     replied: "They answered — none due",
     before: "None for this chat (it went quiet before follow-ups were switched on)",
+    cold: "None — only the first reply went to this new lead; they start once someone writes to them",
     stopped: `Stopped${f.byName ? ` by ${f.byName}` : ""} — writing to them starts them again`,
     done: `All ${f.sent ?? ""} sent — no answer`,
     waiting: `Step ${f.step} of ${f.of} next, ${when(f.nextAt)}${f.ownerName ? ` from ${f.ownerName}'s WhatsApp` : ""}${f.linked === false ? " (not linked — won't go until it is)" : ""}`,
@@ -108,7 +109,7 @@ export function LeadWhatsAppCard({ leadId, popup }: {
                   )}
                   <Composer onSendText={sendText} onSendFile={sendFile} placeholder={`Message +${number}`}
                     // Your team's saved messages and groups, as on the WhatsApp page (2026-12-13).
-                    extra={number ? <SavedMessagesButton chat={number} /> : undefined} />
+                    extra={number ? <SavedMessagesButton chat={number} inDialog={large} /> : undefined} />
                 </>
               )}
               {data.canSend && data.numbers.length === 0 && <p className="border-t p-3 text-center text-xs text-muted-foreground">No phone number on their record</p>}

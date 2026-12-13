@@ -43,6 +43,8 @@ export function TeamWhatsAppTab({ teamId }: { teamId: string }) {
   const [frItems, setFrItems] = useState<WAFirstReplyItem[]>([]);
   // Words that stop the first reply, as typed: one to a line, or with commas between.
   const [frSkip, setFrSkip] = useState("");
+  // Also to new leads who never wrote (2026-12-13).
+  const [frNew, setFrNew] = useState(false);
   const [groups, setGroups] = useState<WASavedGroup[]>([]);
   const [kwOn, setKwOn] = useState(false);
   const [rules, setRules] = useState<WAKeywordRule[]>([]);
@@ -51,7 +53,7 @@ export function TeamWhatsAppTab({ teamId }: { teamId: string }) {
   const load = () => {
     if (!data) return;
     setEnabled(data.enabled); setLimit(data.dailyLimit); setSteps(data.steps);
-    setFrOn(data.firstReply.enabled); setFrItems(data.firstReply.items); setFrSkip((data.firstReply.skipWords ?? []).join("\n")); setGroups(data.savedGroups ?? []);
+    setFrOn(data.firstReply.enabled); setFrItems(data.firstReply.items); setFrSkip((data.firstReply.skipWords ?? []).join("\n")); setFrNew(data.firstReply.toNewLeads === true); setGroups(data.savedGroups ?? []);
     setKwOn(data.keywordReplies?.enabled ?? false); setRules(data.keywordReplies?.rules ?? []);
     setStOn(data.statusRules?.enabled ?? false); setStRules(data.statusRules?.rules ?? []);
   };
@@ -60,10 +62,10 @@ export function TeamWhatsAppTab({ teamId }: { teamId: string }) {
 
   // Changed since it was loaded: the save bar shows.
   const skipWords = useMemo(() => Array.from(new Set(frSkip.split(/[\n,]/).map((w) => w.trim().toLowerCase().replace(/\s+/g, " ")).filter(Boolean))), [frSkip]);
-  const dirty = useMemo(() => !!data && JSON.stringify({ enabled, limit, steps, frOn, frItems, skipWords, groups, kwOn, rules, stOn, stRules })
-    !== JSON.stringify({ enabled: data.enabled, limit: data.dailyLimit, steps: data.steps, frOn: data.firstReply.enabled, frItems: data.firstReply.items, skipWords: data.firstReply.skipWords ?? [], groups: data.savedGroups ?? [],
+  const dirty = useMemo(() => !!data && JSON.stringify({ enabled, limit, steps, frOn, frItems, skipWords, frNew, groups, kwOn, rules, stOn, stRules })
+    !== JSON.stringify({ enabled: data.enabled, limit: data.dailyLimit, steps: data.steps, frOn: data.firstReply.enabled, frItems: data.firstReply.items, skipWords: data.firstReply.skipWords ?? [], frNew: data.firstReply.toNewLeads === true, groups: data.savedGroups ?? [],
       kwOn: data.keywordReplies?.enabled ?? false, rules: data.keywordReplies?.rules ?? [], stOn: data.statusRules?.enabled ?? false, stRules: data.statusRules?.rules ?? [] }),
-  [data, enabled, limit, steps, frOn, frItems, skipWords, groups, kwOn, rules, stOn, stRules]);
+  [data, enabled, limit, steps, frOn, frItems, skipWords, frNew, groups, kwOn, rules, stOn, stRules]);
 
   if (isLoading) return <div className="flex justify-center py-16"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>;
   if (isError || !data) return <p className="py-16 text-center text-sm text-muted-foreground">{errMsg(error, "Couldn't load this team's WhatsApp settings")}</p>;
@@ -80,7 +82,7 @@ export function TeamWhatsAppTab({ teamId }: { teamId: string }) {
       if (stRules.some((x) => !x.keywords.length || !x.status || (x.status === "lost" && !x.lostReason))) { toast.error("Each status rule needs a word and a status"); return; }
       if (stOn && !stRules.length) { toast.error("Add a status rule, or switch them off"); return; }
       // An older server has no status rules: nothing of them is sent to it.
-      const r = await save.mutateAsync({ teamId, enabled, dailyLimit: limit, steps, firstReply: { enabled: frOn, items: frItems, skipWords }, savedGroups: groups, audiences: !!data.audiences, keywordReplies: { enabled: kwOn, rules },
+      const r = await save.mutateAsync({ teamId, enabled, dailyLimit: limit, steps, firstReply: { enabled: frOn, items: frItems, skipWords, toNewLeads: frOn && frNew }, savedGroups: groups, audiences: !!data.audiences, keywordReplies: { enabled: kwOn, rules },
         ...(data.statusRules ? { statusRules: { enabled: stOn, rules: stRules } } : {}) });
       toast.success(`Saved — follow-ups ${r.enabled ? "on" : "off"}, first reply ${r.firstReply.enabled ? "on" : "off"} for ${data.team.name}`);
     } catch (e) { toast.error(errMsg(e, "Not saved")); }
@@ -148,6 +150,26 @@ export function TeamWhatsAppTab({ teamId }: { teamId: string }) {
         <motion.div variants={listItemVariants} initial="hidden" animate="visible">
           <FirstReplyEditor id={`wa-fr-${teamId}`} audiences={!!data.audiences} on={frOn} setOn={setFrOn} items={frItems} setItems={setFrItems}
             help={`When someone messages the WhatsApp of someone in ${data.team.name} for the first time ever, these go out a minute later, in order — unless someone answered them first.`} />
+        </motion.div>
+        {/* Also to new leads who never wrote (2026-12-13) */}
+        <motion.div variants={listItemVariants} initial="hidden" animate="visible">
+          <Card>
+            <CardContent className="flex items-start justify-between gap-4 pt-6">
+              <div className="space-y-1">
+                <Label htmlFor={`wa-fr-new-${teamId}`} className="text-base font-semibold">Also send it to new leads who haven&apos;t messaged us</Label>
+                <p className="text-sm text-muted-foreground">
+                  A new lead from a sheet, a form or added by hand, given to someone in {data.team.name} whose WhatsApp is linked, gets the first reply
+                  from that WhatsApp about a minute later — unless they wrote to them first. 09:00–21:00 Dubai (a lead at night gets it at 09:00),
+                  once per number, never to an upload, an old-leads import, a handed-over or moved lead, and no follow-ups after it until someone writes to them.
+                </p>
+                {data.firstReply.toNewLeads && data.firstReply.toNewLeadsAt && (
+                  <p className="text-xs text-muted-foreground">On since {fmtWhen(data.firstReply.toNewLeadsAt)} — only leads that came in since then.</p>
+                )}
+                {!frOn && <p className="text-xs text-amber-600 dark:text-amber-400">Switch the first reply on to use this.</p>}
+              </div>
+              <Switch id={`wa-fr-new-${teamId}`} checked={frOn && frNew} onCheckedChange={setFrNew} disabled={!data.canEdit || !frOn} aria-label="Also send the first reply to new leads" />
+            </CardContent>
+          </Card>
         </motion.div>
         {/* Words that stop the first reply (2026-11-27) */}
         <motion.div variants={listItemVariants} initial="hidden" animate="visible">
