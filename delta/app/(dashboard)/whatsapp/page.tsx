@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { motion } from "framer-motion";
@@ -46,6 +46,13 @@ const CHAT_FILTERS = [
   { id: "statustoday", label: "Status changed today", test: (c: WAChat) => !!c.statusToday },
   { id: "leadtoday", label: "Lead created today", test: (c: WAChat) => !!c.leadToday },
 ] as const;
+/** The tabs over the chat list (2026-12-13). */
+const CHAT_KINDS = [
+  { id: "all", label: "All" },
+  { id: "leads", label: "Leads" },
+  { id: "notleads", label: "Not leads" },
+] as const;
+type ChatKind = (typeof CHAT_KINDS)[number]["id"];
 /** One of those, or "label:<id>" — a WhatsApp Business label. */
 type ChatFilter = string;
 const STATUS: Record<string, { label: string; cls: string; dot: string }> = {
@@ -259,12 +266,17 @@ function WhatsAppPage() {
   const { data: st, isLoading, isError, error, refetch, isFetching } = useWhatsAppStatus();
   const [ownerId, setOwnerId] = useState("");
   const [chatId, setChatId] = useState("");
-  // A WhatsApp notification opens its chat (/whatsapp?chat=…), also when the page is already open.
+  // A WhatsApp notification opens its chat (/whatsapp?chat=…), also when the page is already open. Since 2026-12-13 the
+  // person picked under "Whose WhatsApp" and the open chat are kept in the address (?owner=…&chat=…), so a refresh
+  // opens the same; a notification link has no owner, so it opens your own WhatsApp as before.
   useEffect(() => {
-    const c = params.get("chat");
-    if (c) { setOwnerId(""); setChatId(c); }
+    const o = params.get("owner") ?? "";
+    const c = params.get("chat") ?? "";
+    if (o || c) { setOwnerId(o); setChatId(c); }
   }, [params]);
   const [q, setQ] = useState("");
+  // The tabs over the chat list (2026-12-13): every chat, only those of a lead, or the numbers on no lead.
+  const [kind, setKind] = useState<ChatKind>("all");
   const [filters, setFilters] = useState<ChatFilter[]>([]);
   const [fuStep, setFuStep] = useState(0);
   const [newNumber, setNewNumber] = useState<string | null>(null);
@@ -295,7 +307,30 @@ function WhatsAppPage() {
   const owners = st?.owners ?? [];
   // Your WhatsApp: your own, or the one shared with you (2026-10-31).
   const myPhone = st?.me?.phoneOwnerId || st?.me?.id || "";
-  const viewing = ownerId || (st?.canLink ? myPhone : owners[0]?.id) || "";
+  // A picked person still among yours (one remembered from before may not be); else the default.
+  const picked = ownerId && (ownerId === myPhone || owners.some((o) => o.id === ownerId)) ? ownerId : "";
+  const viewing = picked || (st?.canLink ? myPhone : owners[0]?.id) || "";
+  // The last person picked, per signed-in user, when the address names none (2026-12-13).
+  const ownerKey = st?.me?.id ? `whatsapp:owner:${st.me.id}` : "";
+  const restored = useRef(false);
+  useEffect(() => {
+    if (!ownerKey || restored.current) return;
+    restored.current = true;
+    if (params.get("owner") || params.get("chat")) return;
+    try { const saved = localStorage.getItem(ownerKey); if (saved) setOwnerId(saved); } catch { /* storage off */ }
+  }, [ownerKey, params]);
+  const pickOwner = (id: string) => {
+    setOwnerId(id); setChatId("");
+    try { if (ownerKey) localStorage.setItem(ownerKey, id); } catch { /* storage off */ }
+  };
+  // The address follows the person picked and the open chat, without a reload.
+  useEffect(() => {
+    if (!st) return;
+    const url = new URL(window.location.href);
+    if (picked) url.searchParams.set("owner", picked); else url.searchParams.delete("owner");
+    if (chatId) url.searchParams.set("chat", chatId); else url.searchParams.delete("chat");
+    if (url.href !== window.location.href) window.history.replaceState(window.history.state, "", url.href);
+  }, [st, picked, chatId]);
   const mine = !!st && viewing === myPhone;
   const { data: chatsData } = useWhatsAppChats(viewing);
   const chats = useMemo(() => chatsData?.chats ?? [], [chatsData]);
@@ -385,7 +420,9 @@ function WhatsAppPage() {
   const byLabels = labels.filter((l) => filters.includes(`label:${l.id}`));
   const filtering = tests.length > 0 || byLabels.length > 0;
   const filterName = [...tests.map((f) => f.label), ...(byLabels.length ? [byLabels.map((l) => l.name).join(" or ")] : [])].join(" + ");
-  const shown = found.filter((c) => tests.every((f) => f.test(c)) && (!byLabels.length || byLabels.some((l) => c.labels?.includes(l.id))) && (!step || !!c.followups?.includes(step)));
+  const filtered = found.filter((c) => tests.every((f) => f.test(c)) && (!byLabels.length || byLabels.some((l) => c.labels?.includes(l.id))) && (!step || !!c.followups?.includes(step)));
+  const kindCounts: Record<ChatKind, number> = { all: filtered.length, leads: filtered.filter((c) => !!c.lead).length, notleads: filtered.filter((c) => !c.lead).length };
+  const shown = kind === "all" ? filtered : filtered.filter((c) => (kind === "leads") === !!c.lead);
   // Your own WhatsApp — or, for a Super Admin, the one being read (2026-12-07): the sends go from it.
   const asOther = !mine && !!st?.canShare && !!viewing;
   const canSend = (mine || asOther) && !!chatsData?.canSend;
@@ -422,7 +459,7 @@ function WhatsAppPage() {
       {owners.length > 0 && (
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-sm text-muted-foreground">Whose WhatsApp</span>
-          <Select value={viewing} onValueChange={(v) => { setOwnerId(v); setChatId(""); }}>
+          <Select value={viewing} onValueChange={pickOwner}>
             <SelectTrigger className="w-80"><SelectValue placeholder="Choose someone" /></SelectTrigger>
             <SelectContent>
               {owners.map((o) => (
@@ -457,6 +494,16 @@ function WhatsAppPage() {
                   <Button variant="ghost" size="icon" className="h-9 w-9 shrink-0" onClick={toggleFull} title={full ? "Exit full screen" : "Full screen"} aria-label={full ? "Exit full screen" : "Full screen"}>
                     {full ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
                   </Button>
+                </div>
+                <div className="grid grid-cols-3 gap-1 rounded-lg bg-muted p-1" role="tablist" aria-label="Which chats">
+                  {CHAT_KINDS.map((k) => (
+                    <button key={k.id} type="button" role="tab" aria-selected={kind === k.id} onClick={() => setKind(k.id)}
+                      className={cn("flex items-center justify-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium transition-colors",
+                        kind === k.id ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}>
+                      {k.label}
+                      <span className={cn("rounded-full px-1.5 text-[10px]", kind === k.id ? "bg-primary/10 text-primary" : "bg-background/60")}>{kindCounts[k.id]}</span>
+                    </button>
+                  ))}
                 </div>
                 {mine && st.canLink && (
                   <>
@@ -504,7 +551,7 @@ function WhatsAppPage() {
                     <button type="button" onClick={() => setFilters([])} className="shrink-0 text-primary hover:underline">Clear</button>
                   </p>
                 )}
-                {shown.length === 0 && <p className="p-6 text-center text-sm text-muted-foreground">{chats.length ? "No match" : mine && st.me.status !== "connected" ? "Link your WhatsApp to start" : "No chats yet"}</p>}
+                {shown.length === 0 && <p className="p-6 text-center text-sm text-muted-foreground">{filtered.length && kind === "leads" ? "None of these chats is with a lead" : filtered.length && kind === "notleads" ? "Every one of these chats is with a lead" : chats.length ? "No match" : mine && st.me.status !== "connected" ? "Link your WhatsApp to start" : "No chats yet"}</p>}
                 {shown.map((c) => (
                   <button key={c.chat} type="button" onClick={() => setChatId(c.chat)}
                     className={cn("flex w-full items-start gap-3 border-b px-3 py-2.5 text-left hover:bg-muted/60", c.chat === chatId && "bg-emerald-500/10")}>
