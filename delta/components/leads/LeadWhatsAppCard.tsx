@@ -6,9 +6,11 @@ import { History, Loader2, Maximize2, MessageCircle, Repeat } from "lucide-react
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { ResponsiveDialog, ResponsiveDialogContent, ResponsiveDialogHeader, ResponsiveDialogTitle } from "@/components/ui/responsive-dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "@/lib/toast";
 import { Composer, Thread, WA_GREEN } from "@/components/whatsapp/waUi";
+import { SavedMessagesButton } from "@/components/whatsapp/ForwardAndSaved";
 import { errMsg, useFetchOlderMessages, useLeadFollowupStop, useLeadWhatsApp, useWhatsAppSend, type WAFollowup } from "@/hooks/useWhatsApp";
 
 const when = (iso?: string) => (iso ? new Date(iso).toLocaleString("en-GB", { timeZone: "Asia/Dubai", weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "");
@@ -46,19 +48,23 @@ function FollowupLine({ leadId, f }: { leadId: string; f?: WAFollowup }) {
  * a team leader, the Sales Manager or a Super Admin their people's — and, when your WhatsApp is linked, a box to
  * message them on one of the numbers on their record.
  */
-export function LeadWhatsAppCard({ leadId }: { leadId: string }) {
-  const { data } = useLeadWhatsApp(leadId);
+export function LeadWhatsAppCard({ leadId, popup }: {
+  leadId: string;
+  /** Only the big window, opened from elsewhere (the Leads table's Chat button, 2026-12-13); no card. */
+  popup?: { open: boolean; onOpenChange: (open: boolean) => void; title?: string };
+}) {
+  const { data, isLoading } = useLeadWhatsApp(popup && !popup.open ? "" : leadId);
   const send = useWhatsAppSend();
   const older = useFetchOlderMessages();
   const [number, setNumber] = useState("");
   // The chats in a big window (2026-12-12), to read and write more comfortably.
   const [big, setBig] = useState(false);
   useEffect(() => { if (!number && data?.numbers?.length) setNumber(data.numbers[0]!); }, [data?.numbers, number]);
-  if (!data) return null;
-  const threads = data.threads ?? [];
-  const mine = threads.filter((t) => t.ownerId === data.me);
-  const others = threads.filter((t) => t.ownerId !== data.me);
-  if (!threads.length && !data.canLink) return null;   // nothing to read, and not someone who could write
+  if (!data && !popup) return null;
+  const threads = data?.threads ?? [];
+  const mine = threads.filter((t) => t.ownerId === data?.me);
+  const others = threads.filter((t) => t.ownerId !== data?.me);
+  if (!popup && !threads.length && !data?.canLink) return null;   // nothing to read, and not someone who could write
 
   // ownerId: a Super Admin writing from another person's WhatsApp, in that person's chat with them (2026-12-12).
   const sendText = async (text: string, chat = number, ownerId?: string) => {
@@ -76,7 +82,7 @@ export function LeadWhatsAppCard({ leadId }: { leadId: string }) {
     } catch (e) { toast.error(errMsg(e, "Couldn't ask your phone")); }
   };
 
-  const body = (large: boolean) => (
+  const body = (large: boolean) => !data ? null : (
     <>
           <FollowupLine leadId={leadId} f={data.followup} />
           {data.canLink && (
@@ -100,7 +106,9 @@ export function LeadWhatsAppCard({ leadId }: { leadId: string }) {
                       </Select>
                     </div>
                   )}
-                  <Composer onSendText={sendText} onSendFile={sendFile} placeholder={`Message +${number}`} />
+                  <Composer onSendText={sendText} onSendFile={sendFile} placeholder={`Message +${number}`}
+                    // Your team's saved messages and groups, as on the WhatsApp page (2026-12-13).
+                    extra={number ? <SavedMessagesButton chat={number} /> : undefined} />
                 </>
               )}
               {data.canSend && data.numbers.length === 0 && <p className="border-t p-3 text-center text-xs text-muted-foreground">No phone number on their record</p>}
@@ -129,6 +137,27 @@ export function LeadWhatsAppCard({ leadId }: { leadId: string }) {
     </>
   );
 
+  if (popup) {
+    const empty = !!data && !(data.threads?.length) && !data.canLink;
+    return (
+      // On a phone a drawer from the bottom (the user, 2026-12-13: "drawer instead of popup in mobile"), the
+      // message box at its foot; on a computer the same big window as the card's.
+      <ResponsiveDialog open={popup.open} onOpenChange={popup.onOpenChange}>
+        <ResponsiveDialogContent desktopClassName="flex max-h-[92vh] max-w-3xl flex-col gap-0 overflow-hidden p-0">
+          <ResponsiveDialogHeader className="border-b px-4 py-3 pr-12">
+            <ResponsiveDialogTitle className="flex items-center gap-2 text-base"><MessageCircle className="h-4 w-4" style={{ color: WA_GREEN }} />{popup.title ? `${popup.title} · WhatsApp` : "WhatsApp"}</ResponsiveDialogTitle>
+          </ResponsiveDialogHeader>
+          <div className="min-h-0 flex-1 md:overflow-y-auto">
+            {!data
+              ? <p className="flex items-center justify-center gap-2 p-10 text-sm text-muted-foreground">{isLoading ? <><Loader2 className="h-4 w-4 animate-spin" />Loading the chat…</> : "Couldn't load this lead's WhatsApp"}</p>
+              : empty
+                ? <p className="p-10 text-center text-sm text-muted-foreground">No WhatsApp chat with this lead that you can read. <Link href="/whatsapp" className="text-primary hover:underline">Open WhatsApp</Link></p>
+                : body(true)}
+          </div>
+        </ResponsiveDialogContent>
+      </ResponsiveDialog>
+    );
+  }
   return (
     <Card className="overflow-hidden border-border/50">
       <CardHeader className="border-b pb-3">

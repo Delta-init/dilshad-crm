@@ -106,7 +106,7 @@ function StatusBadge({ status }: { status: LeadStatus }) {
   );
 }
 
-function InfoRow({ icon: Icon, label, value, leadId, leadName, hasWhatsapp }: { icon: React.ElementType; label: string; value?: string | null; leadId?: string; leadName?: string; hasWhatsapp?: boolean }) {
+function InfoRow({ icon: Icon, label, value, leadId, leadName, hasWhatsapp, onWhatsApp }: { icon: React.ElementType; label: string; value?: string | null; leadId?: string; leadName?: string; hasWhatsapp?: boolean; onWhatsApp?: () => void }) {
   if (!value) return null;
   const isPhone = label === "Phone";
   return (
@@ -128,7 +128,13 @@ function InfoRow({ icon: Icon, label, value, leadId, leadName, hasWhatsapp }: { 
               className="h-7 w-7 shrink-0"
             />
           )}
-          {isPhone && hasWhatsapp && (
+          {isPhone && onWhatsApp && (
+            <motion.button type="button" whileTap={{ scale: 0.95 }} onClick={onWhatsApp} title="Open their WhatsApp chat here"
+              className="inline-flex shrink-0 items-center gap-1 rounded-md border border-green-500/40 px-2 py-1 text-xs font-medium text-green-600 transition-colors hover:bg-green-500/10 dark:text-green-400">
+              <MessageCircle className="h-3.5 w-3.5 fill-green-500/20" />Chat
+            </motion.button>
+          )}
+          {isPhone && hasWhatsapp && !onWhatsApp && (
             <a
               href={`https://wa.me/${value.replace(/\D/g, "")}`}
               target="_blank"
@@ -489,6 +495,8 @@ export default function LeadDetailPage() {
   const [editOpen, setEditOpen] = useState(false);
   // Move to another CRM (2026-11-19): Super Admins, the Sales Manager, team leaders — the server says.
   const [moveOpen, setMoveOpen] = useState(false);
+  // The lead's WhatsApp chat open as a pop-up (2026-12-13).
+  const [waOpen, setWaOpen] = useState(false);
   const { data: mayMove = false } = useMayMoveToCrm();
 
   const { data: lead, isLoading } = useLead(leadId);
@@ -626,7 +634,15 @@ export default function LeadDetailPage() {
 
               <CardContent className="space-y-4">
                 <InfoRow icon={Mail} label="Email" value={lead.email} />
-                <InfoRow icon={Phone} label="Phone" value={lead.phone} leadId={lead._id} leadName={lead.name} hasWhatsapp={lead.hasWhatsapp} />
+                <InfoRow icon={Phone} label="Phone" value={lead.phone} leadId={lead._id} leadName={lead.name} hasWhatsapp={lead.hasWhatsapp}
+                  onWhatsApp={hasPermission("whatsapp", "view") ? () => setWaOpen(true) : undefined} />
+                {/* On a phone the WhatsApp card is far down the page: open the chat over it instead (2026-12-13). */}
+                {hasPermission("whatsapp", "view") && lead.phone && (
+                  <motion.button type="button" whileTap={{ scale: 0.97 }} onClick={() => setWaOpen(true)}
+                    className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#25D366] px-3 py-2.5 text-sm font-semibold text-white shadow-sm transition-opacity hover:opacity-90 lg:hidden">
+                    <MessageCircle className="h-4 w-4" />WhatsApp chat
+                  </motion.button>
+                )}
                 <InfoRow icon={Globe} label="Source" value={lead.source} />
                 {lead.referredBy && (
                   <InfoRow
@@ -1393,6 +1409,7 @@ export default function LeadDetailPage() {
           />
           {/* Their WhatsApp chats, and a box to message them (2026-10-27). */}
           {hasPermission("whatsapp", "view") && <LeadWhatsAppCard leadId={lead._id} />}
+          {waOpen && <LeadWhatsAppCard leadId={lead._id} popup={{ open: true, onOpenChange: (o) => { if (!o) setWaOpen(false); }, title: lead.name }} />}
           <ReminderPanel
             leadId={lead._id}
             reminders={lead.reminders ?? []}

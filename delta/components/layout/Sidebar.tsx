@@ -2,7 +2,7 @@
 import React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { DeltaMark } from "@/components/brand/DeltaMark";
 import {
@@ -12,7 +12,6 @@ import {
   Shield,
   ChevronLeft,
   ChevronRight,
-  ChevronDown,
   FileText,
   UsersRound,
   BookOpen,
@@ -154,23 +153,6 @@ function DgoPointsLink({ collapsed = false, onNavigate }: { collapsed?: boolean;
   );
 }
 
-/*
- * The sidebar in groups (the user, 2026-12-12: "sidebar items need to be a better way instead of so many"): 30 links
- * folded into Dashboard and six groups. `navItems` stays the one list of pages (the header, the command palette and
- * the permission redirect read it); this only says which group each page is shown in. A page in no group shows on
- * its own, at the end — so a page added to `navItems` and forgotten here is never lost.
- */
-export const NAV_GROUPS: { key: string; label: string; icon: React.ElementType; hrefs: string[] }[] = [
-  { key: "leads",   label: "Leads",           icon: FileText,      hrefs: ["/leads", "/repeat-leads", "/moved-leads", "/inactive-leads", "/reminders", "/campaigns"] },
-  { key: "talk",    label: "Calls & chat",    icon: MessageCircle, hrefs: ["/calls", "/training-calls", "/whatsapp"] },
-  { key: "sales",   label: "Sales",           icon: Receipt,       hrefs: ["/closings", "/enrolments", "/balance-payments", "/students"] },
-  { key: "money",   label: "Money",           icon: Coins,         hrefs: ["/commission", "/leaderboard", "/my-pay", "/wallet"] },
-  { key: "mentors", label: "Mentors & rooms", icon: CalendarDays,  hrefs: ["/mentors", "/calendar", "/meeting-rooms"] },
-  { key: "admin",   label: "Admin",           icon: Settings,      hrefs: ["/teams", "/users", "/courses", "/reports", "/activity", "/roles", "/settings"] },
-];
-/** Inside its group the first page of Leads reads "All leads" — the group itself is called Leads. */
-const LABEL_IN_GROUP: Record<string, string> = { "/leads": "All leads" };
-
 type VisibleItem = { href: string; label: string; icon: React.ElementType; allowed: boolean; badge: number };
 
 /**
@@ -240,18 +222,18 @@ interface NavLinksProps {
   onNavigate?: () => void;
 }
 
-function NavLink({ item, collapsed, nested, onNavigate }: { item: VisibleItem; collapsed: boolean; nested?: boolean; onNavigate?: () => void }) {
+function NavLink({ item, collapsed, onNavigate }: { item: VisibleItem; collapsed: boolean; onNavigate?: () => void }) {
   const pathname = usePathname();
   const isActive = isActivePath(pathname, item.href);
   const Icon = item.icon;
-  const label = nested ? LABEL_IN_GROUP[item.href] ?? item.label : item.label;
+  const label = item.label;
   const link = (
     <Link
       href={item.href}
       onClick={() => onNavigate?.()}
       className={cn(
         "relative flex items-center gap-3 rounded-lg font-medium transition-colors duration-150",
-        nested && !collapsed ? "py-2 pl-11 pr-3 text-[13px]" : "px-3 py-2.5 text-sm",
+        "px-3 py-2.5 text-sm",
         isActive ? "text-sidebar-primary-foreground" : "text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground",
       )}
     >
@@ -262,17 +244,15 @@ function NavLink({ item, collapsed, nested, onNavigate }: { item: VisibleItem; c
           transition={{ type: "spring", stiffness: 500, damping: 40, mass: 0.8 }}
         />
       )}
-      {(!nested || collapsed) && (
-        <span className="relative z-10 shrink-0">
-          <Icon className="h-5 w-5" />
-          {item.badge > 0 && collapsed && (
-            <motion.span initial={{ scale: 0 }} animate={{ scale: 1 }}
-              className="absolute -right-1 -top-1 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-red-900 text-[8px] font-bold text-white">
-              {item.badge > 9 ? "9+" : item.badge}
-            </motion.span>
-          )}
-        </span>
-      )}
+      <span className="relative z-10 shrink-0">
+        <Icon className="h-5 w-5" />
+        {item.badge > 0 && collapsed && (
+          <motion.span initial={{ scale: 0 }} animate={{ scale: 1 }}
+            className="absolute -right-1 -top-1 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-red-900 text-[8px] font-bold text-white">
+            {item.badge > 9 ? "9+" : item.badge}
+          </motion.span>
+        )}
+      </span>
       {!collapsed && (
         <span className="relative z-10 flex flex-1 items-center justify-between overflow-hidden whitespace-nowrap">
           {label}
@@ -301,73 +281,17 @@ function NavLink({ item, collapsed, nested, onNavigate }: { item: VisibleItem; c
   );
 }
 
+/**
+ * Every page as its own link, in the order of `navItems` (the user, 2026-12-13: "normal way" — the groups of
+ * 2026-12-12 taken back out). The phone's dock and its More sheet use this same list.
+ */
 function NavLinks({ collapsed = false, onNavigate }: NavLinksProps) {
-  const pathname = usePathname();
   useNavLiveCounts();
   const visible = useVisibleNav();
-  const byHref = new Map(visible.map((v) => [v.href, v]));
-  const grouped = new Set(NAV_GROUPS.flatMap((g) => g.hrefs));
-  const groups = NAV_GROUPS.map((g) => ({ ...g, items: g.hrefs.map((h) => byHref.get(h)).filter((v): v is VisibleItem => !!v) }))
-    .filter((g) => g.items.length > 0);
-  const activeGroup = groups.find((g) => g.items.some((i) => isActivePath(pathname, i.href)))?.key ?? null;
-  // One group open at a time: the one you are in, until you open another.
-  const [open, setOpen] = useState<string | null>(activeGroup);
-  useEffect(() => { if (activeGroup) setOpen(activeGroup); }, [activeGroup]);
-
   if (typeof window === "undefined") return null;
-  const dashboard = byHref.get("/dashboard");
-  const loose = visible.filter((v) => v.href !== "/dashboard" && !grouped.has(v.href));
-
   return (
     <nav className="flex-1 space-y-1 overflow-y-auto px-2 py-4">
-      {dashboard && <NavLink item={dashboard} collapsed={collapsed} onNavigate={onNavigate} />}
-      {groups.map((g) => {
-        // A group with one page shows that page on its own.
-        if (g.items.length === 1) return <NavLink key={g.key} item={g.items[0]} collapsed={collapsed} onNavigate={onNavigate} />;
-        // Collapsed to icons: every page's icon, as before — no room for a group's name.
-        if (collapsed) return g.items.map((i) => <NavLink key={i.href} item={i} collapsed onNavigate={onNavigate} />);
-        const isOpen = open === g.key;
-        const total = g.items.reduce((n, i) => n + i.badge, 0);
-        const Icon = g.icon;
-        return (
-          <div key={g.key}>
-            <motion.button
-              type="button"
-              whileTap={{ scale: 0.97 }}
-              onClick={() => setOpen(isOpen ? null : g.key)}
-              aria-expanded={isOpen}
-              className={cn(
-                "flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors duration-150",
-                activeGroup === g.key && !isOpen ? "bg-sidebar-accent text-sidebar-foreground" : "text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground",
-              )}
-            >
-              <Icon className="h-5 w-5 shrink-0" />
-              <span className="flex-1 truncate text-left">{g.label}</span>
-              {!isOpen && total > 0 && (
-                <motion.span initial={{ scale: 0 }} animate={{ scale: 1 }}
-                  className="flex h-5 min-w-[20px] items-center justify-center rounded-full bg-red-900 px-1.5 text-[10px] font-bold text-white">
-                  {badgeText(total)}
-                </motion.span>
-              )}
-              <ChevronDown className={cn("h-4 w-4 shrink-0 opacity-60 transition-transform duration-200", isOpen && "rotate-180")} />
-            </motion.button>
-            <AnimatePresence initial={false}>
-              {isOpen && (
-                <motion.div
-                  initial={{ opacity: 0, y: -4 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -4 }}
-                  transition={{ duration: 0.15 }}
-                  className="space-y-0.5 py-0.5"
-                >
-                  {g.items.map((i) => <NavLink key={i.href} item={i} collapsed={false} nested onNavigate={onNavigate} />)}
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </div>
-        );
-      })}
-      {loose.map((i) => <NavLink key={i.href} item={i} collapsed={collapsed} onNavigate={onNavigate} />)}
+      {visible.map((i) => <NavLink key={i.href} item={i} collapsed={collapsed} onNavigate={onNavigate} />)}
       <DgoPointsLink collapsed={collapsed} onNavigate={onNavigate} />
     </nav>
   );
