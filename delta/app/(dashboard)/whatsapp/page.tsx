@@ -78,6 +78,24 @@ function LinkPanel({ me }: { me: WAStatusAnswer["me"] }) {
   const run = (m: typeof connect) => m.mutate(undefined, { onError: (e) => toast.error(errMsg(e, "WhatsApp did not answer")) });
   const from = me.sharedFrom;
   const others = (me.alsoUsedBy ?? []).filter((u) => u.id !== me.id);
+  // Linked (2026-12-13): no card, one small line — the card (with the QR) only while it isn't linked.
+  if (me.status === "connected") {
+    return (
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+        <span className={cn("inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium", s.cls)}>
+          <span className={cn("h-1.5 w-1.5 rounded-full", s.dot)} />{from ? `${from.name}'s WhatsApp` : "Linked"}
+        </span>
+        <span className="text-muted-foreground">{fmtPhone(me.phone)}</span>
+        {others.length > 0 && <span className="text-xs text-muted-foreground">· also used by {others.map((u) => u.name).join(", ")}</span>}
+        {!from && (
+          <Button variant="ghost" size="sm" className="h-7 gap-1 px-2 text-xs text-muted-foreground" disabled={busy}
+            onClick={() => confirm("Unlink your WhatsApp from the CRM? Your chats so far stay here.") && run(disconnect)}>
+            <Unlink className="h-3.5 w-3.5" />Unlink
+          </Button>
+        )}
+      </div>
+    );
+  }
   // Someone else's WhatsApp, shared with you (2026-10-31): you use it as yours; only they link or unlink it.
   if (from) {
     return (
@@ -87,12 +105,11 @@ function LinkPanel({ me }: { me: WAStatusAnswer["me"] }) {
           <div className="flex flex-wrap items-center gap-2">
             <p className="font-semibold">{from.name}&apos;s WhatsApp</p>
             <span className={cn("rounded-full border px-2 py-0.5 text-[11px] font-medium", s.cls)}>{s.label}</span>
-            {me.status === "connected" && <span className="text-sm text-muted-foreground">{fmtPhone(me.phone)}</span>}
           </div>
           <p className="mt-1 text-sm text-muted-foreground">
             Shared with you — you read and send from it as your own; each message you send shows your name.
             {others.length > 0 ? ` Also used by ${others.map((u) => u.name).join(", ")}.` : ""}
-            {me.status !== "connected" ? ` It isn't linked right now — ${from.name} links it again.` : ""}
+            {` It isn't linked right now — ${from.name} links it again.`}
           </p>
         </div>
       </div>
@@ -106,12 +123,9 @@ function LinkPanel({ me }: { me: WAStatusAnswer["me"] }) {
           <div className="flex flex-wrap items-center gap-2">
             <p className="font-semibold">Your WhatsApp</p>
             <span className={cn("rounded-full border px-2 py-0.5 text-[11px] font-medium", s.cls)}>{s.label}</span>
-            {me.status === "connected" && <span className="text-sm text-muted-foreground">{fmtPhone(me.phone)}</span>}
           </div>
           <p className="mt-1 text-sm text-muted-foreground">
-            {me.status === "connected"
-              ? `Messages to and from your leads show here and on their pages. Your phone stays your WhatsApp — this is one of its linked devices.${others.length ? ` Also used by ${others.map((u) => u.name).join(", ")}.` : ""}`
-              : me.status === "qr_ready"
+            {me.status === "qr_ready"
                 ? "On your phone: WhatsApp → Settings → Linked devices → Link a device, then scan this code."
                 : "Link your own WhatsApp to chat with your leads from the CRM — normal one-to-one messages."}
           </p>
@@ -121,9 +135,7 @@ function LinkPanel({ me }: { me: WAStatusAnswer["me"] }) {
       {me.status === "qr_ready" && me.qr && <img src={me.qr} alt="WhatsApp QR code" className="h-48 w-48 self-center rounded-lg border bg-white p-1" />}
       {me.status === "connecting" && <Loader2 className="h-6 w-6 animate-spin self-center text-sky-500" />}
       <div className="flex gap-2 self-center">
-        {me.status === "connected"
-          ? <Button variant="outline" disabled={busy} onClick={() => confirm("Unlink your WhatsApp from the CRM? Your chats so far stay here.") && run(disconnect)}><Unlink className="mr-1 h-4 w-4" />Unlink</Button>
-          : me.status === "disconnected"
+        {me.status === "disconnected"
             ? <Button disabled={busy} className="text-white" style={{ backgroundColor: WA_GREEN }} onClick={() => run(connect)}>{busy ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <Smartphone className="mr-1 h-4 w-4" />}Link WhatsApp</Button>
             : <Button variant="ghost" disabled={busy} onClick={() => run(disconnect)}>Cancel</Button>}
       </div>
@@ -477,8 +489,12 @@ function WhatsAppPage() {
       )}
 
       {viewing && (
-        <div className={cn("overflow-hidden rounded-xl border border-border/50 bg-card", full && "fixed inset-0 z-50 !m-0 rounded-none border-0")}>
-          <div className={cn("grid grid-cols-1 md:grid-cols-[340px_1fr]", full ? "h-full" : "h-[70vh] min-h-[480px]")}>
+        // On a phone (2026-12-13): the chat list runs edge to edge, and an open chat fills the screen as in the WhatsApp app.
+        <div className={cn("overflow-hidden rounded-xl border border-border/50 bg-card max-md:-mx-6 max-md:rounded-none max-md:border-x-0",
+          full && "fixed inset-0 z-50 !m-0 rounded-none border-0",
+          chat && "max-md:fixed max-md:inset-0 max-md:z-50 max-md:!m-0 max-md:border-0 max-md:pt-[env(safe-area-inset-top)]")}>
+          <div className={cn("grid grid-cols-1 md:grid-cols-[340px_1fr]", full ? "h-full" : "h-[70vh] min-h-[480px] max-md:h-[calc(100dvh-13rem)] max-md:min-h-[420px]",
+            chat && "max-md:!h-full max-md:!min-h-0")}>
             {/* Chats */}
             <div className={cn("min-h-0 flex-col border-r", chat ? "hidden md:flex" : "flex")}>
               <div className="space-y-2 border-b p-3">
@@ -576,7 +592,7 @@ function WhatsAppPage() {
             </div>
 
             {/* The chat */}
-            <div className={cn("min-h-0 flex-col", chat ? "flex" : "hidden md:flex")}>
+            <div className={cn("min-h-0 flex-col max-md:pb-[env(safe-area-inset-bottom)]", chat ? "flex" : "hidden md:flex")}>
               {!chat ? (
                 <div className="flex flex-1 flex-col items-center justify-center gap-2 text-muted-foreground">
                   <MessageCircle className="h-10 w-10" style={{ color: WA_GREEN }} />
@@ -584,9 +600,10 @@ function WhatsAppPage() {
                 </div>
               ) : (
                 <>
-                  <div className="flex items-center gap-3 border-b px-3 py-2">
+                  {/* On a phone the name keeps its row beside the back arrow; the tools go on the line below. */}
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b px-3 py-2">
                     <Button variant="ghost" size="icon" className="h-8 w-8 md:hidden" onClick={() => setChatId("")} aria-label="Back"><ArrowLeft className="h-4 w-4" /></Button>
-                    <div className="min-w-0 flex-1">
+                    <div className="min-w-0 flex-1 max-md:basis-[calc(100%-3.5rem)]">
                       <p className="truncate font-medium">{chat.name}</p>
                       <p className="truncate text-xs text-muted-foreground">
                         {fmtPhone(chat.phone)}{chat.whatsappName && chat.whatsappName !== chat.name ? ` · on WhatsApp: ${chat.whatsappName}` : ""}
@@ -615,10 +632,6 @@ function WhatsAppPage() {
                         </Button>
                       </>
                     )}
-                    {/* On a phone the chat list (with its own button) is hidden while a chat is open. */}
-                    <Button variant="ghost" size="icon" className="h-8 w-8 md:hidden" onClick={toggleFull} aria-label={full ? "Exit full screen" : "Full screen"}>
-                      {full ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
-                    </Button>
                   </div>
                   {/* Older messages of your own chat, from your phone (they land a few seconds later) */}
                   {mine && canSend && (thread?.messages?.length ?? 0) > 0 && (
