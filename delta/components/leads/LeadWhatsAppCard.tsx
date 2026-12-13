@@ -95,7 +95,7 @@ export function LeadWhatsAppCard({ leadId, popup }: {
                   </Button>
                 </div>
               )}
-              <Thread messages={myMessages} className={large ? "h-[55vh]" : "max-h-96 min-h-32"} empty={data.linked ? "No messages with them yet" : "Your WhatsApp is not linked"} />
+              <Thread messages={myMessages} className={large ? "h-[42dvh] md:h-[55vh]" : "max-h-96 min-h-32"} empty={data.linked ? "No messages with them yet" : "Your WhatsApp is not linked"} />
               {data.canSend && data.numbers.length > 0 && (
                 <>
                   {data.numbers.length > 1 && (
@@ -125,7 +125,7 @@ export function LeadWhatsAppCard({ leadId, popup }: {
               <p className="bg-muted/50 px-3 py-1.5 text-xs text-muted-foreground">
                 {t.ownerName}&apos;s WhatsApp{t.phone ? ` · +${t.phone}` : ""} — {t.canReply ? "you are writing from it as Super Admin" : "read only"}
               </p>
-              <Thread messages={t.messages} className={large ? "h-[45vh]" : "max-h-80"} />
+              <Thread messages={t.messages} className={large ? "h-[36dvh] md:h-[45vh]" : "max-h-80"} />
               {t.canReply && (
                 <Composer
                   onSendText={(text) => sendText(text, t.chat, t.ownerId)}
