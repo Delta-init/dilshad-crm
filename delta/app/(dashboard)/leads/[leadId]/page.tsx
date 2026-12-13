@@ -58,6 +58,8 @@ const LOST_REASON_LABELS: Record<string, string> = Object.fromEntries(
 );
 import { FollowupDetailsModal } from "@/components/leads/FollowupDetailsModal";
 import { MeetingScheduledModal } from "@/components/leads/MeetingScheduledModal";
+import { PaymentPendingModal } from "@/components/leads/PaymentPendingModal";
+import { PaymentPendingBox } from "@/components/leads/PaymentPendingBox";
 import { MoveToCrmDialog } from "@/components/leads/MoveToCrmDialog";
 import { MovedLeadView } from "@/components/leads/MovedLeadView";
 import { useMayMoveToCrm } from "@/hooks/useCrmLeadMoves";
@@ -525,6 +527,7 @@ export default function LeadDetailPage() {
   const [lostModalOpen,     setLostModalOpen]     = useState(false);
   const [followupModalOpen, setFollowupModalOpen] = useState(false);
   const [meetingModalOpen,  setMeetingModalOpen]  = useState(false);
+  const [paymentModalOpen,  setPaymentModalOpen]  = useState(false);
   const [pendingLostStatus, setPendingLostStatus] = useState<LeadStatus | null>(null);
   const assignLead = useAssignLead();
   const assignToTeam = useAssignLeadToTeam();
@@ -795,6 +798,9 @@ export default function LeadDetailPage() {
                   <InfoRow icon={Calendar} label="Last Follow-up" value={new Date(lead.lastFollowupDate).toLocaleDateString("en-AE", { timeZone: "Asia/Dubai", day: "2-digit", month: "short", year: "numeric" })} />
                 )}
 
+                {/* Payment pending — when they will pay, the amount and the link (2026-12-13) */}
+                <PaymentPendingBox lead={lead} onChange={() => setPaymentModalOpen(true)} />
+
                 {/* Lost details — reason + notes captured when the lead was marked lost */}
                 {lead.status === "lost" && (lead.lostReason || lead.lostNotes) && (
                   <motion.div
@@ -918,6 +924,9 @@ export default function LeadDetailPage() {
                           } else if (newStatus === "meeting_scheduled") {
                             // When the meeting is — it becomes a reminder
                             setMeetingModalOpen(true);
+                          } else if (newStatus === "payment_pending") {
+                            // When they will pay, the link and amount — the date becomes a reminder
+                            setPaymentModalOpen(true);
                           } else if (newStatus === "closed") {
                             /*
                              * Held, not written.
@@ -1503,6 +1512,23 @@ export default function LeadDetailPage() {
           );
         }}
         onCancel={() => setMeetingModalOpen(false)}
+      />
+
+      {/* Payment details — mandatory when status → payment_pending; Change in the box opens it filled in */}
+      <PaymentPendingModal
+        open={paymentModalOpen}
+        leadName={lead.name}
+        initial={lead.status === "payment_pending" && lead.paymentPending
+          ? { payAt: lead.paymentPending.payAt, link: lead.paymentPending.link, amount: lead.paymentPending.amount, note: lead.paymentPending.note }
+          : null}
+        loading={updateStatus.isPending}
+        onConfirm={(d) => {
+          updateStatus.mutate(
+            { id: lead._id, status: "payment_pending", ...d },
+            { onSuccess: () => setPaymentModalOpen(false) },
+          );
+        }}
+        onCancel={() => setPaymentModalOpen(false)}
       />
     </div>
   );

@@ -102,6 +102,7 @@ const STATUS_WORD: Record<string, string> = {
   new: "New", assigned: "Assigned", pending_response: "Pending response", followup: "Follow up", closed: "Closed", lost: "Lost",
   not_connected: "Not connected", mia: "MIA", repeated: "Repeated", callback: "Callback", cnc: "CNC",
   meeting_scheduled: "Meeting scheduled", meeting_done: "Meeting done", wrong_number: "Wrong number",
+  payment_pending: "Payment pending",
 };
 
 function RepeatCard({ lead: l, teams }: { lead: RepeatLead; teams: RepeatLeadList["teams"] }) {

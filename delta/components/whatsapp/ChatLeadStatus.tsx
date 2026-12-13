@@ -12,6 +12,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { LEAD_STATUSES, STATUS_META, type LeadStatus } from "@/lib/statusConfig";
 import { LOST_REASONS } from "@/components/leads/LostReasonModal";
 import { useUpdateLeadStatus } from "@/hooks/useLeads";
+import { PaymentPendingModal } from "@/components/leads/PaymentPendingModal";
 import { toast } from "@/lib/toast";
 
 /*
@@ -30,14 +31,17 @@ export function ChatLeadStatus({ lead }: { lead: { id: string; status: string } 
   const [note, setNote] = useState("");
   const [when, setWhen] = useState("");
   const [reason, setReason] = useState("");
+  const [paying, setPaying] = useState(false);
 
   const done = () => { setAsking(null); setNote(""); setWhen(""); setReason(""); void qc.invalidateQueries({ queryKey: ["whatsapp"] }); };
-  const send = async (status: LeadStatus, extra: Record<string, string | undefined> = {}) => {
-    try { await update.mutateAsync({ id: lead.id, status, ...extra }); done(); } catch { /* the hook says why */ }
+  const send = async (status: LeadStatus, extra: Record<string, string | number | null | undefined> = {}) => {
+    try { await update.mutateAsync({ id: lead.id, status, ...extra }); done(); return true; } catch { return false; /* the hook says why */ }
   };
   const pick = (v: string) => {
     const s = v as LeadStatus;
     if (s === lead.status) return;
+    // Payment Pending: when they will pay, the link and amount (2026-12-13)
+    if (s === "payment_pending") { setPaying(true); return; }
     if (NEEDS_DETAILS.has(s)) { setAsking(s); setWhen(s === "meeting_scheduled" ? localInput(new Date(Date.now() + 3600_000)) : ""); return; }
     void send(s);
   };
@@ -69,6 +73,9 @@ export function ChatLeadStatus({ lead }: { lead: { id: string; status: string } 
       {lead.status !== "closed" && (
         <Link href={`/leads/${lead.id}`} className="hidden text-xs text-primary hover:underline lg:block" title="Closing is the close form on the lead page">Close it…</Link>
       )}
+
+      <PaymentPendingModal open={paying} loading={update.isPending} onCancel={() => setPaying(false)}
+        onConfirm={(d) => { void send("payment_pending", { ...d }).then((ok) => { if (ok) setPaying(false); }); }} />
 
       <Dialog open={!!asking} onOpenChange={(o) => { if (!o) setAsking(null); }}>
         <DialogContent className="sm:max-w-md">

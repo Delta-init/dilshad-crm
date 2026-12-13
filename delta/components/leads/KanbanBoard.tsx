@@ -53,6 +53,7 @@ import LeadDialog from "@/components/leads/LeadDialog";
 import { LostReasonModal } from "@/components/leads/LostReasonModal";
 import { FollowupDetailsModal } from "@/components/leads/FollowupDetailsModal";
 import { MeetingScheduledModal } from "@/components/leads/MeetingScheduledModal";
+import { PaymentPendingModal } from "@/components/leads/PaymentPendingModal";
 import { CloseLeadDialog } from "@/components/students/CloseLeadDialog";
 import { ClickToCall } from "@/components/leads/ClickToCall";
 import { fmtFull, getCurrencySymbol } from "@/lib/currency";
@@ -955,6 +956,7 @@ export function KanbanBoard({ filters, canEdit }: KanbanBoardProps) {
   const [lostModalLead, setLostModalLead]   = useState<{ leadId: string; name: string } | null>(null);
   const [followupModalLead, setFollowupModalLead] = useState<{ leadId: string; name: string } | null>(null);
   const [meetingModalLead,  setMeetingModalLead]  = useState<{ leadId: string; name: string } | null>(null);
+  const [paymentModalLead,  setPaymentModalLead]  = useState<{ leadId: string; name: string } | null>(null);
   /** A card dropped on Closed, waiting for its enrolment before it moves. */
   const [closeLead, setCloseLead] = useState<Lead | null>(null);
 
@@ -1028,6 +1030,12 @@ export function KanbanBoard({ filters, canEdit }: KanbanBoardProps) {
       if (targetStatus === "meeting_scheduled") {
         // The meeting time first — it becomes a reminder
         setMeetingModalLead({ leadId, name: lead.name });
+        return;
+      }
+
+      if (targetStatus === "payment_pending") {
+        // When they will pay first — it becomes a reminder
+        setPaymentModalLead({ leadId, name: lead.name });
         return;
       }
 
@@ -1181,6 +1189,29 @@ export function KanbanBoard({ filters, canEdit }: KanbanBoardProps) {
           );
         }}
         onCancel={() => setFollowupModalLead(null)}
+      />
+
+      {/* Payment details — fires when a card is dragged to Payment Pending */}
+      <PaymentPendingModal
+        open={!!paymentModalLead}
+        leadName={paymentModalLead?.name}
+        loading={statusPending}
+        onConfirm={(d) => {
+          if (!paymentModalLead) return;
+          const { leadId } = paymentModalLead;
+          setLocalOverrides((prev) => ({ ...prev, [leadId]: "payment_pending" }));
+          updateStatus(
+            { id: leadId, status: "payment_pending", ...d },
+            {
+              onSuccess: () => {
+                setLocalOverrides((p) => { const n = { ...p }; delete n[leadId]; return n; });
+                setPaymentModalLead(null);
+              },
+              onError: () => setLocalOverrides((p) => { const n = { ...p }; delete n[leadId]; return n; }),
+            },
+          );
+        }}
+        onCancel={() => setPaymentModalLead(null)}
       />
 
       {/* Meeting time — fires when a card is dragged to Meeting Scheduled */}

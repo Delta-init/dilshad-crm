@@ -425,7 +425,7 @@ export interface ISalarySlabsVersion extends ISlabs {
 }
 
 // ─── Lead ──────────────────────────────────────────────────────────────────────
-export type LeadStatus = "new" | "assigned" | "pending_response" | "followup" | "meeting_scheduled" | "meeting_done" | "closed" | "lost" | "not_connected" | "wrong_number" | "mia" | "repeated" | "callback" | "cnc";
+export type LeadStatus = "new" | "assigned" | "pending_response" | "followup" | "meeting_scheduled" | "meeting_done" | "closed" | "lost" | "not_connected" | "wrong_number" | "mia" | "repeated" | "callback" | "cnc" | "payment_pending";
 
 export type InitialLeadResponse = "very_interested" | "not_interested" | "let_me_think";
 export type PrimaryConcern      = "risk" | "price" | "time" | "trust" | "exact_concern";
@@ -524,6 +524,8 @@ export interface ILead extends Document {
   hasWhatsapp?: boolean;
   source?: string;
   status: LeadStatus;
+  /** Payment pending (2026-12-13): when they will pay, the link sent, amount, note. */
+  paymentPending?: { payAt: Date; link?: string; amount?: number | null; currency?: string; note?: string; setAt?: Date | null; setByName?: string } | null;
   course?: Types.ObjectId | ICourse;
   assignedTo?: Types.ObjectId | IUser;
   assignedAt?: Date | null;
@@ -655,6 +657,7 @@ export interface LeadStats {
   repeated: number;
   callback: number;
   cnc: number;
+  payment_pending: number;
 }
 
 // ─── Student ───────────────────────────────────────────────────────────────────

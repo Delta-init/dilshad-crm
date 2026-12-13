@@ -245,9 +245,27 @@ const leadSchema = new Schema<ILead>(
     },
     status: {
       type: String,
-      // meeting_scheduled is set only through PATCH /leads/:id/status, which needs the meeting time and sets its reminder
-      enum: ["new", "assigned", "pending_response", "followup", "meeting_scheduled", "meeting_done", "closed", "lost", "not_connected", "wrong_number", "mia", "repeated", "callback", "cnc"],
+      // meeting_scheduled and payment_pending are set only through PATCH /leads/:id/status, which needs the meeting
+      // (or pay) time and sets its reminder
+      enum: ["new", "assigned", "pending_response", "followup", "meeting_scheduled", "meeting_done", "closed", "lost", "not_connected", "wrong_number", "mia", "repeated", "callback", "cnc", "payment_pending"],
       default: "new",
+    },
+    /**
+     * Payment pending (2026-12-13, Remote CRM only): the lead agreed and will pay — when (it becomes a "Payment due"
+     * reminder for the lead's owner), the payment link sent to them, the amount and a note. Kept after the lead moves
+     * on, as a record; `setAt`/`setByName` say when and by whom it was last set.
+     */
+    paymentPending: {
+      type: new Schema({
+        payAt: { type: Date, required: true },
+        link: { type: String, default: "", trim: true },
+        amount: { type: Number, default: null },
+        currency: { type: String, default: "AED" },
+        note: { type: String, default: "", trim: true },
+        setAt: { type: Date, default: null },
+        setByName: { type: String, default: "" },
+      }, { _id: false }),
+      default: null,
     },
     lostReason: {
       type: String,

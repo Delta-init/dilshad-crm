@@ -12,7 +12,8 @@ export type LeadStatus =
   | "mia"
   | "repeated"
   | "callback"
-  | "cnc";
+  | "cnc"
+  | "payment_pending";
 
 // ── Overview ──────────────────────────────────────────────────────────────────
 

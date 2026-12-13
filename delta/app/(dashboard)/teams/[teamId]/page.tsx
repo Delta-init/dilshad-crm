@@ -175,6 +175,7 @@ interface TeamDashboardData {
     repeated: number;
     callback: number;
     cnc: number;
+    payment_pending?: number;
   };
   memberRankings: Array<{
     user: Pick<User, "_id" | "name" | "email" | "designation">;

@@ -441,6 +441,8 @@ const ASKS_WHEN: Partial<Record<LeadStatus, { required: boolean; label: string; 
   followup:          { required: false, label: "Next follow-up (optional)", hint: "You'll be reminded at this time, as Follow Up's own form does." },
   meeting_scheduled: { required: true,  label: "Meeting on *",              hint: "Becomes the meeting's reminder, as Meeting Scheduled does." },
   callback:          { required: false, label: "Call back on (optional)",   hint: "Saved as a reminder on the lead, as Add Reminder does." },
+  // 2026-12-13: when they will pay — a "Payment due" reminder; the link and amount are added on the lead page (Change).
+  payment_pending:   { required: true,  label: "Will pay on *",             hint: "Becomes a \"Payment due\" reminder. Add the payment link on the lead page." },
 };
 /** Statuses the CRM takes only with notes: what happened (Follow Up), why it was lost (Lost). */
 const NEEDS_NOTES: Partial<Record<LeadStatus, string>> = {
@@ -494,7 +496,7 @@ function AfterCallDialog({ pending, onLater, onSaved }: {
     if (next === "lost" && !lostReason) { setProblem("Why was the lead lost? Pick a reason."); return; }
     const notesNeeded = next ? NEEDS_NOTES[next] : undefined;
     if (notesNeeded && !text) { setProblem(notesNeeded); return; }
-    if (when?.required && !remindAt) { setProblem("When is the meeting? Pick a date and time."); return; }
+    if (when?.required && !remindAt) { setProblem(next === "payment_pending" ? "When will they pay? Pick a date and time." : "When is the meeting? Pick a date and time."); return; }
     if (when && remindAt && gst(remindAt).getTime() < Date.now() - 60_000) { setProblem("That time has already passed — pick a later one."); return; }
     setBusy(true);
     const id = pending.leadId;
@@ -532,6 +534,7 @@ function AfterCallDialog({ pending, onLater, onSaved }: {
           status: next,
           ...(next === "followup" ? { followUpNote: text.slice(0, 1000), followUpAt: now, nextFollowUpAt: at } : {}),
           ...(next === "meeting_scheduled" ? { meetingAt: at, meetingNote: text.slice(0, 500) || undefined } : {}),
+          ...(next === "payment_pending" ? { payAt: at, paymentNote: text.slice(0, 500) || undefined } : {}),
           ...(next === "lost" ? { lostReason, lostNotes: text.slice(0, 500) } : {}),
         }),
       });

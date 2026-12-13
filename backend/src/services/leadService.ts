@@ -436,6 +436,9 @@ export async function autoSplitLeadPublic(
 
 // ─── LeadService ──────────────────────────────────────────────────────────────
 
+/** The reminder a "Payment pending" status sets (2026-12-13). */
+export const PAYMENT_DUE = "Payment due";
+
 export class LeadService {
   // ── Create ──────────────────────────────────────────────────────────────────
   async createLead(
@@ -760,6 +763,7 @@ export class LeadService {
     lostNotes?: string,
     followUp?: { note: string; followedUpAt: Date; nextFollowUpAt?: Date | null },
     meeting?: { at: Date; note?: string },
+    payment?: { at: Date; link?: string; amount?: number | null; note?: string; byName?: string },
   ) {
     const lead = await Lead.findById(id);
     if (!lead)
@@ -812,6 +816,34 @@ export class LeadService {
         timeZone: "Asia/Dubai", dateStyle: "medium", timeStyle: "short",
       })} (Dubai)`;
     }
+
+    // ── Payment pending (2026-12-13): when they will pay becomes a "Payment due" reminder for the lead's owner,
+    // with the link and amount kept on the lead. Set again (a new date): the old reminder is closed first, so only
+    // one rings. Closed or lost: the reminder is closed — nothing left to chase.
+    const closePaymentReminders = () => {
+      for (const r of lead.reminders as unknown as Array<{ title?: string; isDone?: boolean }>) {
+        if (r.title === PAYMENT_DUE && !r.isDone) r.isDone = true;
+      }
+    };
+    if (status === "payment_pending" && payment) {
+      closePaymentReminders();
+      const amount = payment.amount != null ? `AED ${payment.amount.toLocaleString("en-US")}` : "";
+      (lead.reminders as unknown as Array<Record<string, unknown>>).push({
+        title: PAYMENT_DUE,
+        note: [amount, payment.note, payment.link].filter(Boolean).join(" · ").slice(0, 500),
+        remindAt: payment.at,
+        createdBy: lead.assignedTo ? String(lead.assignedTo) : performedById,
+        isDone: false,
+      });
+      (lead as unknown as Record<string, unknown>).paymentPending = {
+        payAt: payment.at, link: payment.link ?? "", amount: payment.amount ?? null, currency: "AED",
+        note: payment.note ?? "", setAt: new Date(), setByName: payment.byName ?? "",
+      };
+      meetingNote = ` — will pay on ${payment.at.toLocaleString("en-GB", {
+        timeZone: "Asia/Dubai", dateStyle: "medium", timeStyle: "short",
+      })} (Dubai)${amount ? `, ${amount}` : ""}`;
+    }
+    if (status === "closed" || status === "lost") closePaymentReminders();
 
     // ── Meeting done: its meeting reminder is closed, so it doesn't ring for a
     // meeting that has already happened (one fired already is closed too).
@@ -1069,6 +1101,7 @@ export class LeadService {
       "meeting_scheduled",
       "wrong_number",
       "meeting_done",
+      "payment_pending",
     ];
     const [total, ...statusCounts] = await Promise.all([
       Lead.countDocuments({ assignedTo: userId }),
@@ -1094,6 +1127,7 @@ export class LeadService {
       meeting_scheduled: statusCounts[11],
       wrong_number: statusCounts[12],
       meeting_done: statusCounts[13],
+      payment_pending: statusCounts[14],
     };
   }
 

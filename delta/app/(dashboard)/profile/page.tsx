@@ -30,6 +30,7 @@ import { ExactConcernEditor } from "@/components/leads/ExactConcernEditor";
 import { ClickToCall } from "@/components/leads/ClickToCall";
 import { FollowupDetailsModal } from "@/components/leads/FollowupDetailsModal";
 import { MeetingScheduledModal } from "@/components/leads/MeetingScheduledModal";
+import { PaymentPendingModal } from "@/components/leads/PaymentPendingModal";
 import { LostReasonModal } from "@/components/leads/LostReasonModal";
 import { CreateStudentModal } from "@/components/students/CreateStudentModal";
 import { useStudentByLeadId } from "@/hooks/useStudents";
@@ -110,6 +111,7 @@ export default function ProfilePage() {
   const [lostModalLead,     setLostModalLead]     = useState<Lead | null>(null);
   const [followupModalLead, setFollowupModalLead] = useState<Lead | null>(null);
   const [meetingModalLead,  setMeetingModalLead]  = useState<Lead | null>(null);
+  const [paymentModalLead,  setPaymentModalLead]  = useState<Lead | null>(null);
   const [studentModalLead,  setStudentModalLead]  = useState<Lead | null>(null);
   const [pendingStatus,     setPendingStatus]     = useState<{ lead: Lead; status: LeadStatus } | null>(null);
   const { mutate: updateStatus, isPending: statusSaving } = useUpdateLeadStatus();
@@ -122,6 +124,8 @@ export default function ProfilePage() {
       setFollowupModalLead(l);
     } else if (s === "meeting_scheduled") {
       setMeetingModalLead(l);
+    } else if (s === "payment_pending") {
+      setPaymentModalLead(l);
     } else if (s === "closed") {
       setPendingStatus({ lead: l, status: s });
       setStudentModalLead(l);
@@ -660,6 +664,20 @@ export default function ProfilePage() {
           updateStatus(
             { id: meetingModalLead._id, status: "meeting_scheduled", ...d },
             { onSuccess: () => setMeetingModalLead(null) },
+          );
+        }}
+      />
+
+      <PaymentPendingModal
+        open={!!paymentModalLead}
+        leadName={paymentModalLead?.name}
+        loading={statusSaving}
+        onCancel={() => setPaymentModalLead(null)}
+        onConfirm={(d) => {
+          if (!paymentModalLead) return;
+          updateStatus(
+            { id: paymentModalLead._id, status: "payment_pending", ...d },
+            { onSuccess: () => setPaymentModalLead(null) },
           );
         }}
       />

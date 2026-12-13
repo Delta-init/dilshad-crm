@@ -1333,3 +1333,4 @@ A new close starts "Bonus given?" at yes with the course's bonus, marked "From t
   `whatsapp/page.tsx` — `ChatFilterBar` is a multi-select popover (`filters: string[]`), three "today" filters.
 - 2026-12-08 `ChatLabels.tsx` — `LabelSetup` dialog (recheck + report, status per label, show/hide), `StatusSelect` shared with `LabelPicker`. `whatsapp/page.tsx` shows it beside `ChatFilterBar`.
 - 2026-12-09 `MessageEditors.tsx` — `AudienceSelect`; `StepsEditor` / `FirstReplyEditor` / `SavedGroupsEditor` take `audiences`. `ForwardAndSaved.tsx` — the picker asks for the chat's list and tags a country's message.
+- 2026-12-13 `leads/PaymentPendingModal.tsx` (new) — when they will pay + link + amount + note; used by the lead page, Leads list, Kanban, Profile, `ChatLeadStatus`. `leads/PaymentPendingBox.tsx` (new) — the lead page's box with Copy / Open / Send on WhatsApp / Change. `CallFlow` asks "Will pay on".

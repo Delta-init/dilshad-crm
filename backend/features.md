@@ -1100,3 +1100,11 @@ that country; the first reply and a keyword reply send only the parts that fit a
 does. `GET /whatsapp/saved-messages?chat=` lists only what fits the chat; sending a whole group or the whole first reply
 sends what fits (409 when nothing does); one message picked by hand goes as picked. A screen that sends no
 `audiences: true` keeps what was set.
+
+## Payment pending status (2026-12-13, Remote CRM only)
+A lead that agreed and will pay later: status `payment_pending`, set only through `PATCH /leads/:id/status` with
+`payAt` (required, not in the past — 5 min grace), `paymentLink` (http/https, optional), `paymentAmount` (AED, ≥ 0,
+optional), `paymentNote`. Kept on the lead as `paymentPending { payAt, link, amount, currency, note, setAt, setByName }`
+(stays after the lead moves on). `payAt` becomes a "Payment due" reminder for the lead's owner (note = amount · note ·
+link); setting it again closes the old one first; Closed or Lost close it. Not in bulk status, lead create/edit.
+Counted in user stats, reports and the team PDF. Gets no automatic WhatsApp follow-ups (only Assigned / Follow up do).

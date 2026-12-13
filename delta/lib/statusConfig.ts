@@ -1,6 +1,6 @@
 export const LEAD_STATUSES = [
   "new", "assigned", "pending_response", "followup", "meeting_scheduled", "meeting_done",
-  "closed", "lost", "not_connected", "wrong_number", "mia", "repeated", "callback", "cnc",
+  "closed", "lost", "not_connected", "wrong_number", "mia", "repeated", "callback", "cnc", "payment_pending",
 ] as const;
 
 export type LeadStatus = (typeof LEAD_STATUSES)[number];
@@ -187,5 +187,18 @@ export const STATUS_META: Record<LeadStatus, StatusMeta> = {
     border:     "border-amber-500/25",
     dropZone:   "border-amber-500/50 bg-amber-500/5",
     badge:      "bg-amber-500/15 text-amber-400 border-amber-500/30",
+  },
+  // Agreed and will pay (2026-12-13): set with when, the payment link and amount — the date becomes a reminder.
+  payment_pending: {
+    label: "Payment Pending",
+    color:      "bg-emerald-500/15 text-emerald-400 border-emerald-500/30",
+    dot:        "bg-emerald-400",
+    bar:        "bg-emerald-500",
+    text:       "text-emerald-400",
+    chartColor: "#10b981",
+    header:     "bg-emerald-500/15 text-emerald-400",
+    border:     "border-emerald-500/25",
+    dropZone:   "border-emerald-500/50 bg-emerald-500/5",
+    badge:      "bg-emerald-500/15 text-emerald-400 border-emerald-500/30",
   },
 };

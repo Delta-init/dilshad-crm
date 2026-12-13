@@ -92,7 +92,7 @@ const LOST_REASONS = ["price_too_high", "not_interested", "competitor", "unrespo
 const MEETING_PAST_GRACE_MS = 5 * 60_000;
 
 const updateStatusSchema = z.object({
-  status: z.enum(["new", "assigned", "pending_response", "followup", "meeting_scheduled", "meeting_done", "closed", "lost", "not_connected", "wrong_number", "mia", "repeated", "callback", "cnc"]),
+  status: z.enum(["new", "assigned", "pending_response", "followup", "meeting_scheduled", "meeting_done", "closed", "lost", "not_connected", "wrong_number", "mia", "repeated", "callback", "cnc", "payment_pending"]),
   lostReason: z.enum(LOST_REASONS).optional(),
   lostNotes:  z.string().max(500).optional(),
   // Mandatory when status → followup (details + when it happened)
@@ -102,7 +102,23 @@ const updateStatusSchema = z.object({
   // Mandatory when status → meeting_scheduled: when the meeting is (it becomes a reminder)
   meetingAt:   z.string().optional(),
   meetingNote: z.string().max(500).optional(),
+  // Payment pending (2026-12-13): when they will pay (mandatory — it becomes a reminder), the link sent, amount, note
+  payAt:         z.string().optional(),
+  paymentLink:   z.string().trim().max(1000).optional(),
+  paymentAmount: z.number().min(0).max(10_000_000).optional().nullable(),
+  paymentNote:   z.string().max(500).optional(),
 }).superRefine((data, ctx) => {
+  if (data.status === "payment_pending") {
+    const at = data.payAt ? new Date(data.payAt) : null;
+    if (!at || isNaN(at.getTime())) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["payAt"], message: "When they will pay is required for Payment pending" });
+    } else if (at.getTime() < Date.now() - MEETING_PAST_GRACE_MS) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["payAt"], message: "That time has already passed" });
+    }
+    if (data.paymentLink && !/^https?:\/\/\S+$/i.test(data.paymentLink)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["paymentLink"], message: "The payment link must start with http:// or https://" });
+    }
+  }
   if (data.status === "meeting_scheduled") {
     const at = data.meetingAt ? new Date(data.meetingAt) : null;
     if (!at || isNaN(at.getTime())) {
@@ -902,6 +918,13 @@ export const updateLeadStatus = async (
         : undefined,
       parsed.data.status === "meeting_scheduled"
         ? { at: new Date(parsed.data.meetingAt!), note: parsed.data.meetingNote?.trim() || undefined }
+        : undefined,
+      parsed.data.status === "payment_pending"
+        ? {
+            at: new Date(parsed.data.payAt!), link: parsed.data.paymentLink?.trim() || "",
+            amount: parsed.data.paymentAmount ?? null, note: parsed.data.paymentNote?.trim() || "",
+            byName: String((await User.findById(req.user!.userId).select("name").lean<{ name?: string } | null>())?.name ?? ""),
+          }
         : undefined,
     );
     sendSuccess(res, "Lead status updated successfully", lead);

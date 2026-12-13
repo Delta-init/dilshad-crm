@@ -55,6 +55,7 @@ import { LOST_REASONS, LostReasonModal } from "@/components/leads/LostReasonModa
 import { TruncatedCell } from "@/components/leads/TruncatedCell";
 import { FollowupDetailsModal } from "@/components/leads/FollowupDetailsModal";
 import { MeetingScheduledModal } from "@/components/leads/MeetingScheduledModal";
+import { PaymentPendingModal } from "@/components/leads/PaymentPendingModal";
 import { InlinePick, InlineText, InlineToggle } from "@/components/leads/InlineCell";
 import { lastOpenedLead, noteOpenedLead } from "@/lib/lastOpenedLead";
 import { ChangeFollowUpDate } from "@/components/leads/ChangeFollowUpDate";
@@ -615,6 +616,7 @@ function LeadsPageContent() {
   const [followupModalLead,     setFollowupModalLead]     = useState<Lead | null>(null);
   const [bulkFollowupModalOpen, setBulkFollowupModalOpen] = useState(false);
   const [meetingModalLead,      setMeetingModalLead]      = useState<Lead | null>(null);
+  const [paymentModalLead,      setPaymentModalLead]      = useState<Lead | null>(null);
 
   const bulkUpdateStatus = useBulkUpdateLeadStatus();
   const bulkDeleteLeads = useBulkDeleteLeads();
@@ -857,6 +859,9 @@ function LeadsPageContent() {
     } else if (s === "meeting_scheduled") {
       // When the meeting is — it becomes a reminder
       setMeetingModalLead(l);
+    } else if (s === "payment_pending") {
+      // When they will pay, the link and amount — the date becomes a reminder
+      setPaymentModalLead(l);
     } else if (s === "closed") {
       setPendingStatus({ lead: l, status: s });
       setStudentModalLead(l);
@@ -1908,6 +1913,21 @@ function LeadsPageContent() {
         onCancel={() => setMeetingModalLead(null)}
       />
 
+      {/* Single-lead payment details — mandatory for Payment Pending; the date becomes a reminder */}
+      <PaymentPendingModal
+        open={!!paymentModalLead}
+        leadName={paymentModalLead?.name}
+        loading={updateStatusPending}
+        onConfirm={(d) => {
+          if (!paymentModalLead) return;
+          updateStatus(
+            { id: paymentModalLead._id, status: "payment_pending", ...d },
+            { onSuccess: () => setPaymentModalLead(null) },
+          );
+        }}
+        onCancel={() => setPaymentModalLead(null)}
+      />
+
       {/* Bulk follow-up details modal */}
       <FollowupDetailsModal
         open={bulkFollowupModalOpen}
@@ -1942,8 +1962,8 @@ function LeadsPageContent() {
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {/* Not Meeting Scheduled: each lead needs its own meeting time */}
-                {(Object.keys(STATUS_LABELS) as LeadStatus[]).filter((s) => s !== "meeting_scheduled").map((s) => (
+                {/* Not Meeting Scheduled or Payment Pending: each lead needs its own time */}
+                {(Object.keys(STATUS_LABELS) as LeadStatus[]).filter((s) => s !== "meeting_scheduled" && s !== "payment_pending").map((s) => (
                   <SelectItem key={s} value={s}>{STATUS_LABELS[s]}</SelectItem>
                 ))}
               </SelectContent>

@@ -1014,3 +1014,10 @@ On a team's WhatsApp tab every follow-up step, first-reply part and saved messag
 Everyone, India (+91), UAE (+971) or Other countries — so the same answer (fees) is saved once per country. A chat's
 bookmark button lists only the messages for that chat's number, with a small country tag. The choice shows only when
 the server keeps it.
+
+## Payment pending status (2026-12-13)
+New status "Payment Pending" (green). Picking it — on the lead page, the Leads list, Kanban, Profile, a WhatsApp
+chat or after a call — asks when they will pay (a reminder at that time), the payment link, amount (AED) and a note.
+The lead page shows a Payment Pending box: the date (red when overdue), amount, link with Copy / Open / Send on
+WhatsApp, and Change (a new date moves the reminder). After a call only the date and note are asked; add the link
+with Change.

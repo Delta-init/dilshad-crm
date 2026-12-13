@@ -185,13 +185,15 @@ export const useUpdateLead = () => {
 export const useUpdateLeadStatus = () => {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({ id, status, lostReason, lostNotes, followUpNote, followUpAt, nextFollowUpAt, meetingAt, meetingNote }: {
+    mutationFn: async ({ id, status, lostReason, lostNotes, followUpNote, followUpAt, nextFollowUpAt, meetingAt, meetingNote, payAt, paymentLink, paymentAmount, paymentNote }: {
       id: string; status: Lead["status"]; lostReason?: string; lostNotes?: string;
       followUpNote?: string; followUpAt?: string; nextFollowUpAt?: string;
       /** Required for meeting_scheduled — the meeting time (ISO); the server makes it a reminder */
       meetingAt?: string; meetingNote?: string;
+      /** Required for payment_pending — when they will pay (ISO), a reminder; the link, amount (AED) and note are optional */
+      payAt?: string; paymentLink?: string; paymentAmount?: number | null; paymentNote?: string;
     }) => {
-      const response = await api.patch<ApiResponse<Lead>>(`/leads/${id}/status`, { status, lostReason, lostNotes, followUpNote, followUpAt, nextFollowUpAt, meetingAt, meetingNote });
+      const response = await api.patch<ApiResponse<Lead>>(`/leads/${id}/status`, { status, lostReason, lostNotes, followUpNote, followUpAt, nextFollowUpAt, meetingAt, meetingNote, payAt, paymentLink, paymentAmount, paymentNote });
       return response.data.data!;
     },
     onSuccess: (_, vars) => {

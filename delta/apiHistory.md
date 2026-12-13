@@ -1575,3 +1575,4 @@ Removed: `useUpdateCallNotConnected`, `useUpdateCallCount` (the counts come from
   `useWhatsAppDeleteMessage().revoke` → `POST /whatsapp/messages/:id/revoke`.
 - 2026-12-08 `useWhatsApp.ts` — `WALabel.hidden?`, `WALabelReport`, chats answer `hiddenLabels`; `useWhatsAppLabels().hide` → `POST /whatsapp/labels/hide`; `sync` returns the report.
 - 2026-12-09 `useWhatsApp.ts` — `WAAudience`, `WA_AUDIENCES`; `to?` on `WAFollowupStep` / `WAFirstReplyItem` / `WASavedItem` / `WASavedMessage`; `WATeamSettings.audiences?`; `useWhatsAppSavedMessages(enabled, chat)` sends `?chat=`; `useSaveTeamWhatsApp` sends `audiences: true`.
+- 2026-12-13 `useLeads.ts` — `useUpdateLeadStatus` sends `payAt`, `paymentLink`, `paymentAmount`, `paymentNote` (status `payment_pending`). `types/lead.ts` — `paymentPending` on the lead.

@@ -8,7 +8,7 @@ import { OldBooksSale } from "../models/OldBooksSale.js";
 
 const ALL_STATUSES = [
   "new", "assigned", "pending_response", "followup", "meeting_scheduled", "meeting_done", "closed", "lost",
-  "not_connected", "wrong_number", "mia", "repeated", "callback", "cnc",
+  "not_connected", "wrong_number", "mia", "repeated", "callback", "cnc", "payment_pending",
 ] as const;
 
 type LeadStatus = (typeof ALL_STATUSES)[number];

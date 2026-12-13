@@ -34,7 +34,7 @@ const THEME_KEY = "public-leaderboard-dark"; // "0" = light; anything else, or n
 
 /** Lead statuses in pipeline order (closed and lost last), named as this CRM names them (lib/statusConfig); a status
  * not listed here still shows, in its own words. */
-const STATUS_ORDER: string[] = ["new", "assigned", "pending_response", "followup", "meeting_scheduled", "meeting_done", "callback", "cnc", "not_connected", "wrong_number", "mia", "repeated", "closed", "lost"];
+const STATUS_ORDER: string[] = ["new", "assigned", "pending_response", "followup", "meeting_scheduled", "meeting_done", "callback", "cnc", "not_connected", "wrong_number", "mia", "repeated", "payment_pending", "closed", "lost"];
 const STATUS_TONE: Record<string, "good" | "bad"> = { closed: "good", lost: "bad" };
 
 /** First, second and third — each its own solid colour (theme-aware, in CSS below). Everyone else looks the same. */
