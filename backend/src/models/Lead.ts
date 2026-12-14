@@ -247,7 +247,8 @@ const leadSchema = new Schema<ILead>(
       type: String,
       // meeting_scheduled and payment_pending are set only through PATCH /leads/:id/status, which needs the meeting
       // (or pay) time and sets its reminder
-      enum: ["new", "assigned", "pending_response", "followup", "meeting_scheduled", "meeting_done", "closed", "lost", "not_connected", "wrong_number", "mia", "repeated", "callback", "cnc", "payment_pending"],
+      // language_barrier (2026-12-14): closed out like lost / mia / cnc — no shared language with the lead
+      enum: ["new", "assigned", "pending_response", "followup", "meeting_scheduled", "meeting_done", "closed", "lost", "not_connected", "wrong_number", "mia", "repeated", "callback", "cnc", "payment_pending", "language_barrier"],
       default: "new",
     },
     /**

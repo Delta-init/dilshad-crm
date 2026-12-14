@@ -433,6 +433,7 @@ const TEAM_PDF_STATUS: Record<LeadStatus, { short: string; color: string }> = {
   callback:         { short: "Call Back", color: "#0ea5e9" },
   cnc:              { short: "CNC",       color: "#f59e0b" },
   payment_pending:  { short: "Pay Pend.", color: "#10b981" },
+  language_barrier: { short: "Lang. Bar.", color: "#d946ef" }, // 2026-12-14
 };
 
 /** "other" is a stored status the lead model doesn't list — counted, so every row still adds up to its total. */

@@ -543,7 +543,12 @@ export class LeadService {
     // These six were declared on LeadFilters and, for demo scheduled/attended,
     // wired to visible dropdowns — but nothing here ever read them, so those
     // controls silently returned unfiltered results.
-    if (filters.lostReason) query.lostReason = filters.lostReason;
+    // 2026-12-14: a lost reason works on its own — only lost leads carry one (it is cleared when a lead leaves
+    // lost), so picking a reason shows lost leads with that reason whatever the status filter says.
+    if (filters.lostReason && filters.lostReason !== "all") {
+      query.lostReason = filters.lostReason;
+      query.status = "lost";
+    }
     if (filters.campaignId) query.campaign = filters.campaignId;
 
     // "true"/"false" arrive as strings. Anything else means no filter rather
@@ -1102,6 +1107,7 @@ export class LeadService {
       "wrong_number",
       "meeting_done",
       "payment_pending",
+      "language_barrier", // 2026-12-14
     ];
     const [total, ...statusCounts] = await Promise.all([
       Lead.countDocuments({ assignedTo: userId }),
@@ -1128,6 +1134,7 @@ export class LeadService {
       wrong_number: statusCounts[12],
       meeting_done: statusCounts[13],
       payment_pending: statusCounts[14],
+      language_barrier: statusCounts[15],
     };
   }
 

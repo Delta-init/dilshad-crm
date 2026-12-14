@@ -38,7 +38,7 @@ const createLeadSchema = z.object({
   course: z.string().optional().nullable(),
   status: z
     // Not meeting_scheduled: that needs a meeting time, so only PATCH /leads/:id/status sets it
-    .enum(["new", "assigned", "pending_response", "followup", "meeting_done", "closed", "lost", "not_connected", "wrong_number", "mia", "repeated", "callback", "cnc"])
+    .enum(["new", "assigned", "pending_response", "followup", "meeting_done", "closed", "lost", "not_connected", "wrong_number", "mia", "repeated", "callback", "cnc", "language_barrier"])
     .optional(),
   team: z.string().optional().nullable(),
   assignedTo: z.string().optional(),
@@ -67,7 +67,7 @@ const updateLeadSchema = z.object({
   course: z.string().optional().nullable(),
   status: z
     // Not meeting_scheduled: that needs a meeting time, so only PATCH /leads/:id/status sets it
-    .enum(["new", "assigned", "pending_response", "followup", "meeting_done", "closed", "lost", "not_connected", "wrong_number", "mia", "repeated", "callback", "cnc"])
+    .enum(["new", "assigned", "pending_response", "followup", "meeting_done", "closed", "lost", "not_connected", "wrong_number", "mia", "repeated", "callback", "cnc", "language_barrier"])
     .optional(),
   assignedTo: z.string().optional().nullable(),
   initialLeadResponse: z.string().optional().nullable(),
@@ -92,7 +92,7 @@ const LOST_REASONS = ["price_too_high", "not_interested", "competitor", "unrespo
 const MEETING_PAST_GRACE_MS = 5 * 60_000;
 
 const updateStatusSchema = z.object({
-  status: z.enum(["new", "assigned", "pending_response", "followup", "meeting_scheduled", "meeting_done", "closed", "lost", "not_connected", "wrong_number", "mia", "repeated", "callback", "cnc", "payment_pending"]),
+  status: z.enum(["new", "assigned", "pending_response", "followup", "meeting_scheduled", "meeting_done", "closed", "lost", "not_connected", "wrong_number", "mia", "repeated", "callback", "cnc", "payment_pending", "language_barrier"]),
   lostReason: z.enum(LOST_REASONS).optional(),
   lostNotes:  z.string().max(500).optional(),
   // Mandatory when status → followup (details + when it happened)
@@ -308,6 +308,8 @@ function mapLegacyStatus(raw: string): string {
   if (v === "cnc")                                               return "cnc";
   if (v === "callback")                                          return "callback";
   if (v === "mia")                                               return "mia";
+  // 2026-12-14: "Language barrier", "language issue", …
+  if (v.includes("language"))                                    return "language_barrier";
   return "new";
 }
 
@@ -559,7 +561,8 @@ export const uploadLegacyLeads = async (
     }> = [];
 
     // Terminal statuses — never override even when counselor is selected
-    const TERMINAL_STATUSES = new Set(["closed", "lost", "not_connected", "wrong_number", "repeated", "cnc", "mia"]);
+    // language_barrier added 2026-12-14 (closed out like lost / mia / cnc)
+    const TERMINAL_STATUSES = new Set(["closed", "lost", "not_connected", "wrong_number", "repeated", "cnc", "mia", "language_barrier"]);
 
     for (let i = 0; i < dataRows.length; i++) {
       const row = dataRows[i] as unknown[];
@@ -1237,7 +1240,7 @@ export const bulkUpdateLeadStatus = async (
     const parsed = bulkLeadIdsSchema
       .extend({
         // Not meeting_scheduled: each lead needs its own meeting time
-        status:     z.enum(["new", "assigned", "pending_response", "followup", "meeting_done", "closed", "lost", "not_connected", "wrong_number", "mia", "repeated", "callback", "cnc"]),
+        status:     z.enum(["new", "assigned", "pending_response", "followup", "meeting_done", "closed", "lost", "not_connected", "wrong_number", "mia", "repeated", "callback", "cnc", "language_barrier"]),
         lostReason: z.enum(LOST_REASONS).optional(),
         lostNotes:  z.string().max(500).optional(),
         followUpNote:   z.string().max(2000).optional(),

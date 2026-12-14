@@ -13,7 +13,8 @@ export type LeadStatus =
   | "repeated"
   | "callback"
   | "cnc"
-  | "payment_pending";
+  | "payment_pending"
+  | "language_barrier"; // 2026-12-14
 
 // ── Overview ──────────────────────────────────────────────────────────────────
 
@@ -65,6 +66,7 @@ export interface TimelinePoint {
   repeated:         number;
   callback:         number;
   cnc:              number;
+  language_barrier?: number; // 2026-12-14
 }
 
 // ── User Rankings ─────────────────────────────────────────────────────────────
@@ -93,6 +95,7 @@ export interface UserRankItem {
   repeated:         number;
   callback:         number;
   cnc:              number;
+  language_barrier?: number; // 2026-12-14
   conversionRate:   number;
 }
 
@@ -121,6 +124,7 @@ export interface TeamRankItem {
   repeated:         number;
   callback:         number;
   cnc:              number;
+  language_barrier?: number; // 2026-12-14
   thisMonth:        number;
   conversionRate:   number;
 }
@@ -155,6 +159,7 @@ export interface TeamSplitSummaryItem {
   repeated:         number;
   callback:         number;
   cnc:              number;
+  language_barrier?: number; // 2026-12-14
   conversionRate:   number;
 }
 

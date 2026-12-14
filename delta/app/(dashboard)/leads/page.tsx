@@ -83,6 +83,8 @@ const STATUS_LABELS: Record<LeadStatus, string> = Object.fromEntries(
 
 // ─── Column definitions ───────────────────────────────────────────────────────
 
+/** Columns turned on for everyone after people had saved their own choice of columns (2026-12-14). */
+const COLUMNS_ADDED_ON = ["lostReason"];
 interface ColumnDef { id: string; label: string; defaultVisible: boolean; alwaysVisible?: boolean }
 
 const ALL_COLUMNS: ColumnDef[] = [
@@ -106,7 +108,12 @@ const ALL_COLUMNS: ColumnDef[] = [
   { id: "exactConcern",         label: "Exact Concern",      defaultVisible: false },
   { id: "followupStrategyType", label: "Strategy",           defaultVisible: true  },
   { id: "lostNotes",            label: "Lost Notes",         defaultVisible: false },
+  // 2026-12-14: the reason picked when the lead was marked lost (label from LOST_REASONS)
+  { id: "lostReason",           label: "Lost Reason",        defaultVisible: true  },
 ];
+
+/** Lost reason value → its label, e.g. "price_too_high" → "Price Too High". */
+const LOST_REASON_LABELS: Record<string, string> = Object.fromEntries(LOST_REASONS.map((r) => [r.value, r.label]));
 
 const DEFAULT_VISIBLE = new Set(ALL_COLUMNS.filter((c) => c.defaultVisible).map((c) => c.id));
 /** This browser's last choice of Table or Kanban on the Leads page. */
@@ -199,7 +206,7 @@ function LeadsPageContent() {
   const [showFilters, setShowFilters] = useState(() => {
     // Auto-open filters panel if any filter param is present in URL
     const sp = searchParams;
-    return !!(sp.get("status") || sp.get("assignedTo") || sp.get("reporter") || sp.get("course") || sp.get("team") || sp.get("from") || sp.get("to") || sp.get("demoScheduled") || sp.get("demoAttended") || sp.get("followupFrom") || sp.get("splitFrom") || sp.get("source"));
+    return !!(sp.get("status") || sp.get("assignedTo") || sp.get("reporter") || sp.get("course") || sp.get("team") || sp.get("from") || sp.get("to") || sp.get("demoScheduled") || sp.get("demoAttended") || sp.get("followupFrom") || sp.get("splitFrom") || sp.get("source") || sp.get("lostReason"));
   });
 
   // ── View mode — synced to ?view= URL param ────────────────────────────────────
@@ -215,7 +222,19 @@ function LeadsPageContent() {
     if (typeof window === "undefined") return DEFAULT_VISIBLE;
     try {
       const saved = localStorage.getItem("crm_leads_columns");
-      if (saved) return new Set(JSON.parse(saved) as string[]);
+      if (saved) {
+        const set = new Set(JSON.parse(saved) as string[]);
+        // Columns switched on for everyone since (Lost Reason, 2026-12-14): added once to a saved choice, after
+        // that it is theirs to turn off.
+        const done = new Set(JSON.parse(localStorage.getItem("crm_leads_columns_added") ?? "[]") as string[]);
+        const fresh = COLUMNS_ADDED_ON.filter((id) => !done.has(id));
+        if (fresh.length) {
+          fresh.forEach((id) => set.add(id));
+          localStorage.setItem("crm_leads_columns", JSON.stringify(Array.from(set)));
+          localStorage.setItem("crm_leads_columns_added", JSON.stringify([...Array.from(done), ...fresh]));
+        }
+        return set;
+      }
     } catch { /* ignore */ }
     return DEFAULT_VISIBLE;
   });
@@ -226,10 +245,15 @@ function LeadsPageContent() {
       const saved = localStorage.getItem("crm_leads_column_order");
       if (saved) {
         const parsed = JSON.parse(saved) as string[];
-        // Merge: keep saved order, append any new columns not yet in saved
-        const savedSet = new Set(parsed);
+        // Merge: keep saved order; a column added since goes right after the one before it in ALL_COLUMNS
+        // (e.g. Lost Reason after Lost Notes — 2026-12-14), or at the end when that one isn't there either
         const all = ALL_COLUMNS.map((c) => c.id);
-        const merged = [...parsed.filter((id) => all.includes(id)), ...all.filter((id) => !savedSet.has(id))];
+        const merged = parsed.filter((id) => all.includes(id));
+        all.forEach((id, i) => {
+          if (merged.includes(id)) return;
+          const after = i > 0 ? merged.indexOf(all[i - 1]) : -1;
+          if (after === -1) merged.push(id); else merged.splice(after + 1, 0, id);
+        });
         return merged;
       }
     } catch { /* ignore */ }
@@ -312,6 +336,7 @@ function LeadsPageContent() {
       exactConcern:         { label: "Exact Concern", cls: "px-4 py-3 text-left hidden lg:table-cell" },
       followupStrategyType: { label: "Strategy",      cls: "px-4 py-3 text-left hidden lg:table-cell" },
       lostNotes:            { label: "Lost Notes",    cls: "px-4 py-3 text-left hidden lg:table-cell" },
+      lostReason:           { label: "Lost Reason",   cls: "px-4 py-3 text-left hidden lg:table-cell" },
     };
     const h = labelMap[colId];
     if (!h) return null;
@@ -538,6 +563,14 @@ function LeadsPageContent() {
           <TruncatedCell value={lead.lostNotes} label={`Lost Notes — ${lead.name}`} />
         </td>
       );
+      // 2026-12-14: only a lost lead has a reason; anything else shows a muted dash
+      case "lostReason": return (
+        <td key="lostReason" className="px-4 py-4 hidden lg:table-cell">
+          {lead.status === "lost" && lead.lostReason
+            ? <span className="text-xs whitespace-nowrap">{LOST_REASON_LABELS[lead.lostReason] ?? lead.lostReason}</span>
+            : <span className="text-xs text-muted-foreground/40">—</span>}
+        </td>
+      );
       case "followupStrategyType": return (
         <td key="followupStrategyType" className="px-4 py-4 hidden lg:table-cell">
           <DropdownMenu>
@@ -576,6 +609,7 @@ function LeadsPageContent() {
     if (courseId !== "all") params.set("course", courseId);
     if (teamId !== "all") params.set("team", teamId);
     if (source !== "all") params.set("source", source);
+    if (lostReason !== "all") params.set("lostReason", lostReason); // 2026-12-14: was read from the URL but never written back
     if (dateFrom) params.set("from", dateFrom);
     if (dateTo) params.set("to", dateTo);
     if (demoScheduled !== "all") params.set("demoScheduled", demoScheduled);
@@ -587,7 +621,7 @@ function LeadsPageContent() {
     if (sortBy !== "createdAt") params.set("sortBy", sortBy);
     if (sortOrder !== "desc") params.set("sortOrder", sortOrder);
     router.replace(`?${params.toString()}`, { scroll: false });
-  }, [viewMode, debouncedSearch, page, limit, status, assignedTo, reporter, courseId, teamId, source, dateFrom, dateTo, demoScheduled, demoAttended, followupFrom, followupTo, splitFrom, splitTo, sortBy, sortOrder]);
+  }, [viewMode, debouncedSearch, page, limit, status, assignedTo, reporter, courseId, teamId, source, lostReason, dateFrom, dateTo, demoScheduled, demoAttended, followupFrom, followupTo, splitFrom, splitTo, sortBy, sortOrder]);
 
   // ── Dialog state ─────────────────────────────────────────────────────────────
   const [selectedLead, setSelectedLead] = useState<Lead | null>(null);
@@ -804,6 +838,7 @@ function LeadsPageContent() {
     courseId !== "all",
     teamId !== "all",
     source !== "all",
+    lostReason !== "all",
     !!dateFrom,
     !!dateTo,
     demoScheduled !== "all",
@@ -824,6 +859,7 @@ function LeadsPageContent() {
     setCourseId("all");
     setTeamId("all");
     setSource("all");
+    setLostReason("all");
     setDateFrom("");
     setDateTo("");
     setDemoScheduled("all");
@@ -1279,16 +1315,14 @@ function LeadsPageContent() {
                       />
                     </div>
 
-                    {/* Lost reason — only a lost lead carries one, so this is disabled
-                        unless the status filter lets lost leads through. Enabled but
-                        always-empty would look broken in exactly the way this filter
-                        used to be. */}
+                    {/* Lost reason — works on its own (2026-12-14): only a lost lead carries
+                        one, so picking a reason shows lost leads with that reason whatever
+                        the status filter says (the API sets status = lost when it's given). */}
                     <div className="space-y-1">
                       <p className="text-xs font-medium text-muted-foreground">Lost Reason</p>
                       <Select
                         value={lostReason}
                         onValueChange={(v) => applyFilter(setLostReason, v)}
-                        disabled={status !== "all" && status !== "lost"}
                       >
                         <SelectTrigger className="h-9 text-sm">
                           <SelectValue placeholder="All Reasons" />
@@ -1462,6 +1496,12 @@ function LeadsPageContent() {
                     onRemove={() => applyFilter(setSource, pickedSources.filter((x) => x !== s).join(",") || "all")}
                   />
                 ))}
+                {lostReason !== "all" && (
+                  <FilterPill
+                    label={`Lost reason: ${LOST_REASON_LABELS[lostReason] ?? lostReason}`}
+                    onRemove={() => applyFilter(setLostReason, "all")}
+                  />
+                )}
                 {dateFrom && (
                   <FilterPill label={`From: ${dateFrom}`} onRemove={() => { setDateFrom(""); setPage(1); }} />
                 )}

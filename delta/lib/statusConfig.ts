@@ -1,6 +1,6 @@
 export const LEAD_STATUSES = [
   "new", "assigned", "pending_response", "followup", "meeting_scheduled", "meeting_done",
-  "closed", "lost", "not_connected", "wrong_number", "mia", "repeated", "callback", "cnc", "payment_pending",
+  "closed", "lost", "not_connected", "wrong_number", "mia", "repeated", "callback", "cnc", "payment_pending", "language_barrier",
 ] as const;
 
 export type LeadStatus = (typeof LEAD_STATUSES)[number];
@@ -200,5 +200,18 @@ export const STATUS_META: Record<LeadStatus, StatusMeta> = {
     border:     "border-emerald-500/25",
     dropZone:   "border-emerald-500/50 bg-emerald-500/5",
     badge:      "bg-emerald-500/15 text-emerald-400 border-emerald-500/30",
+  },
+  // Closed out like Lost / MIA / CNC (2026-12-14): no shared language with the lead.
+  language_barrier: {
+    label: "Language barrier",
+    color:      "bg-fuchsia-500/15 text-fuchsia-400 border-fuchsia-500/30",
+    dot:        "bg-fuchsia-400",
+    bar:        "bg-fuchsia-500",
+    text:       "text-fuchsia-400",
+    chartColor: "#d946ef",
+    header:     "bg-fuchsia-500/15 text-fuchsia-400",
+    border:     "border-fuchsia-500/25",
+    dropZone:   "border-fuchsia-500/50 bg-fuchsia-500/5",
+    badge:      "bg-fuchsia-500/15 text-fuchsia-400 border-fuchsia-500/30",
   },
 };

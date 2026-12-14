@@ -55,7 +55,7 @@ export const DEFAULT_STEPS: IFollowupStep[] = [
   { waitMinutes: 14 * 24 * 60, text: "Hi {name}, this will be my last follow-up. Maybe now isn't the right time — whenever you're ready, just message me here. — {salesperson}", file: null },
 ];
 /** Leads in these never get one. */
-const ENDED = new Set(["closed", "lost", "repeated"]);
+const ENDED = new Set(["closed", "lost", "repeated", "language_barrier"]); // language_barrier 2026-12-14 (closed out — no shared language)
 /** Follow-ups only for leads in these (the owner, 2026-11-11: "only assigned and follow-up get the follow-up message"). */
 const FOLLOWED_UP = new Set(["assigned", "followup"]);
 /** How far back a chat may have gone quiet and still be followed up: the whole default chain and then some. */

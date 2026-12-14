@@ -176,6 +176,7 @@ interface TeamDashboardData {
     callback: number;
     cnc: number;
     payment_pending?: number;
+    language_barrier?: number; // 2026-12-14
   };
   memberRankings: Array<{
     user: Pick<User, "_id" | "name" | "email" | "designation">;
