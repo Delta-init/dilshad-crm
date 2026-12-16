@@ -1,7 +1,7 @@
 import type { Response, NextFunction } from "express";
 import type { AuthenticatedRequest } from "../types/index.js";
-import { listIdleStretches, listLoginEvents, listPeople, recordHeartbeat } from "../services/activityService.js";
-import { heartbeatSchema, idleStretchesQuery, loginEventsQuery, peopleQuery } from "../validations/activityValidation.js";
+import { listIdleStretches, listLoginEvents, listPeople, listTimeSpent, recordHeartbeat } from "../services/activityService.js";
+import { heartbeatSchema, idleStretchesQuery, loginEventsQuery, peopleQuery, timeSpentQuery } from "../validations/activityValidation.js";
 import { sendSuccess, sendError } from "../utils/response.js";
 
 // POST /api/v1/activity/heartbeat — anyone signed in; the web app sends it every minute it is open.
@@ -58,6 +58,20 @@ export async function idleStretchesHandler(req: AuthenticatedRequest, res: Respo
     }
     const { items, pagination } = await listIdleStretches(parsed.data);
     sendSuccess(res, "Idle alerts", items, 200, pagination);
+  } catch (err) {
+    next(err);
+  }
+}
+
+// GET /api/v1/activity/time-spent — active time per person over a range of days (2026-12-16).
+export async function timeSpentHandler(req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const parsed = timeSpentQuery.safeParse(req.query);
+    if (!parsed.success) {
+      sendError(res, "Validation failed", 400, parsed.error.flatten());
+      return;
+    }
+    sendSuccess(res, "Time spent", await listTimeSpent(parsed.data));
   } catch (err) {
     next(err);
   }

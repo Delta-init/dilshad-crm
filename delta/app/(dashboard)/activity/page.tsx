@@ -20,6 +20,7 @@ import {
   Smartphone,
   Tablet,
   X,
+  Hourglass,
 } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -36,11 +37,12 @@ import { useAuthStore } from "@/lib/store/authStore";
 import { useTeams } from "@/hooks/useTeams";
 import { useActivityPeople, useIdleStretches, useLoginEvents } from "@/hooks/useActivity";
 import { ActivityTimeline } from "@/components/activity/ActivityTimeline";
+import { TimeSpentTable } from "@/components/activity/TimeSpentTable";
 import { dubaiDate } from "@/lib/dubaiDates";
 import type { IdleStretchEntry, LoginEventEntry, LoginEventKind, PersonActivity, PresenceStatus } from "@/types/activity";
 
 // ── Types ──────────────────────────────────────────────────────────────────────
-type Tab = "people" | "logins" | "idle" | "timeline";
+type Tab = "people" | "time" | "logins" | "idle" | "timeline";
 type BadgeVariant = "default" | "secondary" | "warning" | "success" | "destructive" | "outline";
 
 // ── Constants ──────────────────────────────────────────────────────────────────
@@ -49,6 +51,8 @@ const ALL = "all";
 
 const TABS: { key: Tab; label: string; icon: React.ElementType }[] = [
   { key: "people", label: "People", icon: Users },
+  // Active time per person by week, month or any range (2026-12-16).
+  { key: "time", label: "Time spent", icon: Hourglass },
   { key: "logins", label: "Sign-ins", icon: KeyRound },
   { key: "idle", label: "Idle alerts", icon: Coffee },
   // Everything one person did on one day (2026-12-12) — the Super Admin only, like the whole page.
@@ -180,8 +184,8 @@ export default function ActivityPage() {
     );
   }
 
-  const refetch = () => (tab === "people" || tab === "timeline" ? people.refetch() : tab === "logins" ? logins.refetch() : idle.refetch());
-  const fetching = tab === "people" || tab === "timeline" ? people.isFetching : tab === "logins" ? logins.isFetching : idle.isFetching;
+  const refetch = () => (tab === "people" || tab === "time" || tab === "timeline" ? people.refetch() : tab === "logins" ? logins.refetch() : idle.refetch());
+  const fetching = tab === "people" || tab === "time" || tab === "timeline" ? people.isFetching : tab === "logins" ? logins.isFetching : idle.isFetching;
 
   return (
     <motion.div variants={pageVariants} initial="hidden" animate="visible" className="space-y-6">
@@ -267,7 +271,7 @@ export default function ActivityPage() {
 
         {/* On a phone the search takes its own line and the pickers share the next. */}
         <div className="flex flex-wrap items-center gap-2">
-          {tab === "people" && (
+          {(tab === "people" || tab === "time") && (
             <>
               <div className="relative w-full sm:w-52">
                 <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
@@ -316,7 +320,7 @@ export default function ActivityPage() {
       </div>
 
       <AnimatePresence>
-        {person && tab !== "people" && tab !== "timeline" && (
+        {person && tab !== "people" && tab !== "time" && tab !== "timeline" && (
           <motion.div initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.95 }}>
             <Badge variant="outline" className="max-w-full gap-1.5 py-1">
               <span className="truncate">{person.name}</span>
@@ -327,6 +331,17 @@ export default function ActivityPage() {
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* ── Time spent ── */}
+      {tab === "time" && (
+        <TimeSpentTable
+          today={dubaiDate()}
+          search={query || undefined}
+          teamId={teamId === ALL ? undefined : teamId}
+          enabled={isSuperAdmin}
+          onClearFilters={() => { setSearch(""); setTeamId(ALL); }}
+        />
+      )}
 
       {/* ── Timeline ── */}
       {tab === "timeline" && (

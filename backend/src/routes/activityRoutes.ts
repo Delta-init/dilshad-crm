@@ -8,6 +8,7 @@ import {
   peopleHandler,
   trackHandler,
   timelineHandler,
+  timeSpentHandler,
 } from "../controllers/activityController.js";
 
 const router = Router();
@@ -21,6 +22,8 @@ router.post("/track", authenticate, trackHandler);
 router.get("/people", authenticate, checkPermission("activity", "view"), peopleHandler);
 router.get("/logins", authenticate, checkPermission("activity", "view"), loginEventsHandler);
 router.get("/idle", authenticate, checkPermission("activity", "view"), idleStretchesHandler);
+// Time spent per person over a week, a month or any range (2026-12-16).
+router.get("/time-spent", authenticate, checkPermission("activity", "view"), timeSpentHandler);
 // One person's day, everything they did — the Super Admin only (checked in the handler).
 router.get("/timeline", authenticate, timelineHandler);
 

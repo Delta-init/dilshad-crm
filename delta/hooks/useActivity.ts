@@ -9,6 +9,8 @@ import type {
   LoginEventFilters,
   PeopleFilters,
   PeopleResponse,
+  TimeSpentFilters,
+  TimeSpentResponse,
 } from "@/types/activity";
 
 export const ACTIVITY_KEY = ["activity"] as const;
@@ -50,5 +52,15 @@ export const useIdleStretches = (filters: IdleStretchFilters, enabled = true) =>
       const res = await api.get<ApiResponse<IdleStretchEntry[]>>("/activity/idle", { params: params(filters) });
       return { items: res.data.data ?? [], pagination: res.data.pagination as PaginationMeta };
     },
+    placeholderData: keepPreviousData,
+  });
+
+/** The Time spent tab: active minutes per person over a week, a month or any range (2026-12-16). */
+export const useTimeSpent = (filters: TimeSpentFilters, enabled = true) =>
+  useQuery({
+    queryKey: [...ACTIVITY_KEY, "time-spent", filters],
+    enabled,
+    queryFn: async () =>
+      (await api.get<ApiResponse<TimeSpentResponse>>("/activity/time-spent", { params: params(filters) })).data.data!,
     placeholderData: keepPreviousData,
   });
